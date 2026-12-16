@@ -487,7 +487,8 @@ body {
   }
 
   :root[data-right='closed'] #outline .pane-title,
-  :root[data-right='closed'] #toc {
+  :root[data-right='closed'] #toc,
+  :root[data-right='closed'] #outline > #comment-list {
     display: none;
   }
 
@@ -805,6 +806,64 @@ body > #ctx-menu button:focus-visible {
 }
 
 /* Outline -------------------------------------------------------------- */
+
+#toc[hidden],
+#outline > #comment-list[hidden] {
+  display: none;
+}
+
+.pane-head .pane-tabs {
+  display: flex;
+  gap: 12px;
+}
+
+.pane-head .pane-tabs button {
+  padding: 2px 0;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+
+.pane-head .pane-tabs button[aria-pressed='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Scoped, because "# Comment list" is a heading with this very id. */
+#outline > #comment-list {
+  padding: 6px 0 24px;
+  font-size: 13px;
+}
+
+#outline > #comment-list button {
+  display: block;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+#outline > #comment-list button:hover {
+  background: var(--hover);
+}
+
+#outline > #comment-list button > span {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
 
 #toc {
   padding: 6px 0 24px;

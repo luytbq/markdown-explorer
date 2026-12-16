@@ -21,6 +21,10 @@ const searchTextBtn = document.getElementById('search-text');
 const docEl = document.getElementById('doc');
 const tocEl = document.getElementById('toc');
 const contentEl = document.getElementById('content');
+const tabOutlineBtn = document.getElementById('tab-outline');
+const tabCommentsBtn = document.getElementById('tab-comments');
+const commentCountEl = document.getElementById('comment-count');
+const commentListEl = document.getElementById('comment-list');
 const themeBtn = document.getElementById('theme');
 const signOutBtn = document.getElementById('sign-out');
 const appVersionEl = document.getElementById('app-version');
@@ -2103,6 +2107,7 @@ tocEl.addEventListener('click', (event) => {
 function showNotice(html) {
   docEl.innerHTML = `<div class="notice">${html}</div>`;
   tocEl.replaceChildren();
+  renderCommentList([]);
   state.activeId = null;
   state.viewVersion = null; // nothing rendered, so no change event is old news
 }
@@ -3038,6 +3043,7 @@ const cardSource = new WeakMap();
  */
 function renderComments() {
   const found = [];
+  const cards = [];
   const walker = document.createTreeWalker(docEl, NodeFilter.SHOW_COMMENT);
   while (walker.nextNode()) {
     const comment = parseComment(walker.currentNode.data);
@@ -3057,7 +3063,9 @@ function renderComments() {
 
     if (!state.readOnly) card.title = 'Right-click to edit or delete';
     node.replaceWith(card);
+    cards.push(card);
   }
+  renderCommentList(cards);
 }
 
 let marked = []; // { card, range } for each passage on the page that is marked
@@ -3116,6 +3124,70 @@ function highlightComments() {
     marked.push({ card, range });
   }
   CSS.highlights.set('mdx-comment', new Highlight(...marked.map(({ range }) => range)));
+}
+
+// The list in the right pane ---
+
+function showOutlineTab(name) {
+  const comments = name === 'comments';
+  tocEl.hidden = comments;
+  commentListEl.hidden = !comments;
+  tabOutlineBtn.setAttribute('aria-pressed', String(!comments));
+  tabCommentsBtn.setAttribute('aria-pressed', String(comments));
+  // Scrollspy kept the highlight up to date while the outline was hidden, but
+  // could not scroll to it.
+  if (!comments) tocEl.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+}
+
+tabOutlineBtn.addEventListener('click', () => showOutlineTab('outline'));
+tabCommentsBtn.addEventListener('click', () => showOutlineTab('comments'));
+
+function renderCommentList(cards) {
+  commentCountEl.textContent = cards.length || '';
+
+  if (cards.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'pane-empty';
+    empty.textContent = 'No comments.';
+    commentListEl.replaceChildren(empty);
+    return;
+  }
+
+  commentListEl.replaceChildren(
+    ...cards.map((card) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      const text = document.createElement('span'); // a button will not clamp its own lines
+      text.textContent = cardSource.get(card).text;
+      item.append(text);
+      item.addEventListener('click', () => {
+        closeDrawer(); // on a phone the list is over the comment it is jumping to
+        jumpToComment(card);
+      });
+      return item;
+    }),
+  );
+}
+
+/** To the passage, with its card right below; to the card when nothing is marked. */
+function jumpToComment(card) {
+  for (let el = card.closest('details'); el; el = el.parentElement.closest('details')) el.open = true;
+
+  const target = marked.find((m) => m.card === card)?.range ?? card;
+  const offset = target.getBoundingClientRect().top - contentEl.getBoundingClientRect().top;
+
+  // Same bargain as jumpTo: no flicker on the way, one recompute on arrival.
+  state.suppressSpy = true;
+  contentEl.scrollTo({ top: contentEl.scrollTop + offset - SPY_OFFSET, behavior: 'smooth' });
+  onScrollSettled(() => {
+    state.suppressSpy = false;
+    updateSpy();
+  });
+
+  card.classList.remove('line-hit');
+  void card.offsetWidth; // restart the animation when the same comment is picked twice
+  card.classList.add('line-hit');
+  card.addEventListener('animationend', () => card.classList.remove('line-hit'), { once: true });
 }
 
 function editComment(card) {

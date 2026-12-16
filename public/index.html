@@ -155,9 +155,15 @@
             aria-expanded="true"
             aria-controls="toc"
           ></button>
-          <span class="pane-title">Outline</span>
+          <div class="pane-title pane-tabs" role="group" aria-label="Right pane">
+            <button id="tab-outline" type="button" aria-pressed="true" aria-controls="toc">Outline</button>
+            <button id="tab-comments" type="button" aria-pressed="false" aria-controls="comment-list">
+              Comments <span id="comment-count"></span>
+            </button>
+          </div>
         </div>
         <nav id="toc"></nav>
+        <nav id="comment-list" aria-label="Comments" hidden></nav>
       </aside>
     </div>
 

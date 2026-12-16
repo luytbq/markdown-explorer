@@ -222,6 +222,8 @@ Adding, editing and deleting are the ctx-menu's, opened from #doc, and it only r
 
 Touch cannot use any of that: iOS Safari never fires contextmenu, and on Android the long press that does is how text is selected. There a selection raises #comment-button at the foot of the screen, and a tap on a card or marked passage opens the same menu. Which of the two applies follows the last pointer's type, not the screen width. startComment opens the composer without awaiting anything, because iOS raises the keyboard only for a focus() inside the tap.
 
+The Comments tab of the right pane is built from the same cards renderComments makes, so the list and the page cannot disagree. Which tab is open is deliberately not persisted: the outline is the default.
+
 The composer lives outside #doc and keeps the source it was opened against, so a file that changes while somebody is typing costs them nothing: followBlock finds the same block at its new line, and only a block that was itself rewritten is refused, with the text still in the box.
 
 ### The clipboard is not always there

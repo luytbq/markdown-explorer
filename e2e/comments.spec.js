@@ -252,6 +252,49 @@ test('c comments on the selection', async ({ page }) => {
   await expect(composer(page).locator('textarea')).toHaveValue('');
 });
 
+const THREE = `${DOC.replace(FIRST, `${FIRST}\n<!-- [markdown-explorer-comment] on "weak claim": near the top -->`)
+  .replace('Filler 20.', 'Filler 20.\n<!-- [markdown-explorer-comment] on "Filler 20.": in the middle -->')
+  .replace('Filler 30.', 'Filler 30.\n<!-- [markdown-explorer-comment] no passage -->')}`;
+const items = (page) => page.locator('#comment-list button');
+
+/** Where an element sits in the document pane, 0 at the top and 1 at the foot. */
+const placeInPane = (locator) =>
+  locator.evaluate((el) => {
+    const pane = document.getElementById('content').getBoundingClientRect();
+    return (el.getBoundingClientRect().top - pane.top) / pane.height;
+  });
+
+test('the Comments tab lists the comments and scrolls to the one clicked', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('#toc')).toBeVisible(); // the outline is the default
+  await expect(page.locator('#comment-count')).toHaveText('');
+  await saveOnDisk(root, 'review.md', THREE);
+  await expect(page.locator('#comment-count')).toHaveText('3');
+
+  await page.getByRole('button', { name: 'Comments' }).click();
+  await expect(page.locator('#toc')).toBeHidden();
+  await expect(items(page)).toHaveText(['near the top', 'in the middle', 'no passage']);
+
+  for (const i of [1, 2, 0]) {
+    await items(page).nth(i).click();
+    await expect.poll(() => placeInPane(cards(page).nth(i))).toBeGreaterThan(0);
+    await expect.poll(() => placeInPane(cards(page).nth(i))).toBeLessThan(0.4);
+  }
+
+  await page.getByRole('button', { name: 'Outline', exact: true }).click();
+  await expect(page.locator('#toc a.active')).toBeVisible();
+  await expect(page.locator('#comment-list')).toBeHidden();
+});
+
+test('the list follows the document: emptied with the file, and by the agent', async ({ page }) => {
+  await open(page);
+  await comment(page, 'weak claim', 'cite');
+  await page.getByRole('button', { name: 'Comments' }).click();
+  await expect(items(page)).toHaveText(['cite']);
+  await saveOnDisk(root, 'review.md', DOC);
+  await expect(page.locator('#comment-list')).toHaveText('No comments.');
+});
+
 test.describe('on a touchscreen', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -270,6 +313,17 @@ test.describe('on a touchscreen', () => {
     await composer(page).locator('textarea').fill('cite it');
     await composer(page).getByRole('button', { name: 'Save' }).tap();
     await expect(cards(page)).toContainText('cite it');
+  });
+
+  test('picking from the list closes the drawer over the comment', async ({ page }) => {
+    await open(page);
+    await saveOnDisk(root, 'review.md', THREE);
+    await expect(cards(page)).toHaveCount(3);
+    await page.locator('#open-right').tap();
+    await page.getByRole('button', { name: 'Comments' }).tap();
+    await items(page).nth(1).tap();
+    await expect(page.locator('html[data-drawer]')).toHaveCount(0);
+    await expect.poll(() => placeInPane(cards(page).nth(1))).toBeLessThan(0.4);
   });
 
   test('the button survives the tap that drops the selection, then goes', async ({ page }) => {

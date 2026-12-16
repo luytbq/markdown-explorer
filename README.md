@@ -54,7 +54,7 @@ The refund is processed quickly.
 <!-- [markdown-explorer-comment] on "processed quickly": how quickly? state the SLA -->
 ```
 
-The app shows each one as a card and marks the passage it quotes. Right-click either to edit or delete the comment. On a touchscreen, select text and tap the **Add comment** button, or tap a card for the same menu. Shift with a right click still gives you the browser's own menu. Everywhere else it is an ordinary HTML comment, so it renders to nothing.
+The app shows each one as a card and marks the passage it quotes. Right-click either to edit or delete the comment. The **Comments** tab of the right pane lists them all; click one to scroll to it. On a touchscreen, select text and tap the **Add comment** button, or tap a card for the same menu. Shift with a right click still gives you the browser's own menu. Everywhere else it is an ordinary HTML comment, so it renders to nothing.
 
 Every comment is one line and starts with `[markdown-explorer-comment]`, so the whole review is one search away. To have an AI agent work through it:
 
