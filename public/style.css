@@ -9,6 +9,8 @@
   --accent: #0969da;
   --accent-bg: #ddf0ff;
   --hover: #eceff2;
+  --comment: #bf8700;
+  --comment-mark: #fff1b8;
 
   --hl-comment: #6a737d;
   --hl-keyword: #a626a4;
@@ -36,6 +38,8 @@
     --accent: #58a6ff;
     --accent-bg: #16283d;
     --hover: #1c2029;
+    --comment: #d29922;
+    --comment-mark: #4a3a10;
 
     --hl-comment: #7d8590;
     --hl-keyword: #d2a8ff;
@@ -62,6 +66,8 @@
   --accent: #58a6ff;
   --accent-bg: #16283d;
   --hover: #1c2029;
+  --comment: #d29922;
+  --comment-mark: #4a3a10;
 
   --hl-comment: #7d8590;
   --hl-keyword: #d2a8ff;
@@ -1009,6 +1015,132 @@ body > #ctx-menu button:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .code-block > .copy {
     transition: none;
+  }
+}
+
+/* Review comments -------------------------------------------------------- */
+
+::highlight(mdx-comment) {
+  background-color: var(--comment-mark);
+}
+
+.mdx-comment {
+  margin: 0 0 1em;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--comment);
+  border-radius: 6px;
+  background: var(--bg-pane);
+  font-size: 13px;
+}
+
+body > #composer .composer-quote {
+  overflow: hidden;
+  margin: 0 0 4px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mdx-comment-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Scoped body > for the same reason the ctx-menu is: "# Composer" is a heading. */
+body > #composer {
+  position: fixed;
+  z-index: 10;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+}
+
+body > #composer[hidden] {
+  display: none;
+}
+
+body > #composer {
+  width: min(380px, calc(100vw - 16px));
+  padding: 12px;
+  border-radius: 8px;
+}
+
+body > #composer textarea {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 14px;
+  resize: vertical;
+}
+
+body > #composer .composer-error {
+  margin: 6px 0 0;
+  color: var(--hl-deleted);
+  font-size: 12px;
+}
+
+body > #composer .composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+body > #composer .composer-actions button {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+
+body > #composer .composer-actions button:hover {
+  background: var(--hover);
+}
+
+/* Touch only: app.js never shows it for a mouse. */
+body > #comment-button {
+  position: fixed;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 10;
+  padding: 12px 22px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  color: var(--bg);
+  font: inherit;
+  font-weight: 600;
+  transform: translateX(-50%);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body > #comment-button[hidden] {
+  display: none;
+}
+
+/* iOS zooms the page into any field smaller than 16px. */
+@media (hover: none) {
+  body > #composer textarea {
+    font-size: 16px;
+  }
+
+  body > #composer .composer-actions button,
+  body > #ctx-menu button {
+    padding: 10px 16px;
+    font-size: 15px;
   }
 }
 

@@ -30,7 +30,7 @@ npm run vendor:mermaid 11.16.0    # or to a pinned version
 
 A request walks bin/cli.js (flags, port, browser launch) into src/server.js, which takes off the --prefix mount point if there is one, turns away a request without a session when --password is set (auth.js), and then routes to exactly one of: tree.js for the file tree, render.js for a document, write.js for the source of a document and for saving it, watcher.js for the live-reload event stream, or a raw file. Everything that takes a path from the network passes through paths.js first.
 
-The browser side is a single ESM module, public/app.js, that fetches JSON and drives three panes. The server never renders a page: it serves public/index.html, and under --password public/login.html, both byte for byte.
+The browser side is an ESM module, public/app.js, that fetches JSON and drives three panes, plus public/comments.js, the DOM-free half of review comments. The server never renders a page: it serves public/index.html, and under --password public/login.html, both byte for byte.
 
 Reading is GET. The writes are: PUT /api/file saves, POST /api/file creates an empty document, DELETE /api/file removes one, POST /api/folder creates a directory, POST /api/duplicate copies a document within its directory, POST /api/rename renames one within its directory, POST /api/move carries one into another directory. They all share the same locks, in the same order (read-only, Origin, content type, then the path), and nothing else in the program writes. POST /api/login and /api/logout are the two POSTs that are not writes: they touch sessions, never the disk, and stand outside the Origin lock for a reason given below.
 
@@ -203,6 +203,26 @@ And mermaid reads the element's textContent as the diagram definition. A button 
 decorateCodeBlocks also has to run before renderMermaid, and that is the third thing. mermaid.run replaces the element's content with the rendered SVG, and the diagram source is gone: textContent afterwards is the stylesheet mermaid injects into the SVG, beginning "#mermaid-1784003312619{font-family:". So the source is taken while it still exists and kept in the pre's dataset, which survives because mermaid replaces the content and leaves the element and its attributes alone. A copy button that reads textContent when it is clicked copies that stylesheet, and there is a test that goes red if it does.
 
 The wrapper carries the margin the pre used to have and the pre gives it up, so a decorated document is exactly as tall as an undecorated one. The scrollspy and drawer fixtures are calibrated against that height.
+
+### A review comment is one line of the source, and where that line goes is render.js's decision
+
+public/comments.js owns the text of a comment and is free of DOM so node:test can reach it; app.js owns the selection, the composer and the cards. There is no endpoint for it: a comment is a GET /api/raw, a splice, and the editor's own PUT, so the version lock, the eol round trip and the Origin lock all come for free.
+
+The format answers to md-to-docx as well as to this app. md-to-docx drops an HTML comment only when it *starts a line* (mid-line, or behind a `>`, it is printed into the .docx), and reads one whose text starts with @ as a directive. So a comment is always alone on its line and always starts with the bracket. One line rather than several, because resolving one means deleting a line, and because a blank line inside a multi-line comment in a list item ends the item and leaks the rest as text.
+
+notePlaces in render.js works out, for every block, a line where the comment changes nothing: after the outermost table or blockquote, inside the list item it belongs to (hence the indent; at column 0 it would end the list), above the items nested under it, and before a fence that never closes. clearOfStyle in comments.js then moves it out of an md-to-docx @style paragraph, which would otherwise swallow it as text. To check a change to either, insert a comment at every place of a pile of real documents and compare md-to-docx's parseMarkdown output, and the html with comments stripped, before and after: both must be identical.
+
+Raw html blocks have no element to carry data-line, and cannot be wrapped because `<details>` opens in one block and closes in another. Their lines travel in an `<!--mdx-lines {...}-->` comment node just ahead of them.
+
+Cards are found by walking the rendered DOM for comment nodes, not by searching the source, which is why an example inside a code fence never becomes one. They sit inside #doc and are not prose, so everything that reads the document's text goes through walkProse, which skips them.
+
+Saving a comment reloads the document holding scrollTop, where a live reload goes to the active heading and would throw the reader back to the top of the section after every remark. The watcher's echo of the write must therefore never reach reloadCurrent, and it can arrive in two windows: before the PUT has answered (state.commentWrite) and while the reload's own fetch is out (state.viewVersion, claimed as soon as the PUT answers). Each has its own e2e test.
+
+Adding, editing and deleting are the ctx-menu's, opened from #doc, and it only replaces the browser's menu where it has something to offer: on the selection, on a card, or on a marked passage. The selection is read at pointerdown, not at contextmenu, because macOS selects the word under a right click before contextmenu fires, and reading it then would take the browser's menu away from every word on the page.
+
+Touch cannot use any of that: iOS Safari never fires contextmenu, and on Android the long press that does is how text is selected. There a selection raises #comment-button at the foot of the screen, and a tap on a card or marked passage opens the same menu. Which of the two applies follows the last pointer's type, not the screen width. startComment opens the composer without awaiting anything, because iOS raises the keyboard only for a focus() inside the tap.
+
+The composer lives outside #doc and keeps the source it was opened against, so a file that changes while somebody is typing costs them nothing: followBlock finds the same block at its new line, and only a block that was itself rewritten is refused, with the text still in the box.
 
 ### The clipboard is not always there
 
@@ -437,4 +457,4 @@ When you add a test for a fix, remove the fix and confirm the test goes red. Thr
 
 The corollary: when a browser test is flaky, find the race before relaxing the assertion. e2e/helpers.js has a spySettled helper for exactly one such race, where a reload can beat scrollspy's next animation frame.
 
-The browser specs are split by feature (explorer, document, scroll-memory, drawers, editor, copy, fs-ops, pins, prefix, mobile), each launching its own server against its own temp root via launch() in e2e/helpers.js. That file is a module, not a spec, and it lives in e2e/ so node's test discovery never sees it. The isolation is the point: a top-level test.afterEach applies to every test in its file, so cleanup hooks stay scoped to the feature whose files they delete, and the calibrated README fixture (see the comment above it in helpers.js) is shared by reference instead of by copy.
+The browser specs are split by feature (explorer, document, scroll-memory, drawers, editor, copy, comments, fs-ops, pins, prefix, mobile), each launching its own server against its own temp root via launch() in e2e/helpers.js. That file is a module, not a spec, and it lives in e2e/ so node's test discovery never sees it. The isolation is the point: a top-level test.afterEach applies to every test in its file, so cleanup hooks stay scoped to the feature whose files they delete, and the calibrated README fixture (see the comment above it in helpers.js) is shared by reference instead of by copy.

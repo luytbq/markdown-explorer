@@ -191,9 +191,19 @@ export function createApp({
     if (!stat.isFile()) return sendText(res, 404, 'Not found');
     if (stat.size > MAX_MARKDOWN_BYTES) return sendText(res, 413, 'File too large');
 
-    const source = await fsp.readFile(abs, 'utf8');
-    const { html, headings, title, hasMermaid } = renderMarkdown(source, relPosix, mount);
-    sendJson(res, 200, { path: relPosix, html, headings, title, hasMermaid, mtime: stat.mtimeMs });
+    // The version is of the bytes rendered here: the line numbers in the html are
+    // only good against a source with the same one.
+    const buf = await fsp.readFile(abs);
+    const { html, headings, title, hasMermaid } = renderMarkdown(buf.toString('utf8'), relPosix, mount);
+    sendJson(res, 200, {
+      path: relPosix,
+      html,
+      headings,
+      title,
+      hasMermaid,
+      mtime: stat.mtimeMs,
+      version: versionOf(buf),
+    });
   }
 
   /** The document exactly as it sits on disk: frontmatter, HTML comments, all of it. */

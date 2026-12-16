@@ -1,3 +1,13 @@
+import {
+  ELLIPSIS,
+  followBlock,
+  formatComment,
+  insertComment,
+  parseComment,
+  replaceComment,
+  shortenQuote,
+} from './comments.js';
+
 const explorerEl = document.getElementById('explorer');
 const outlineEl = document.getElementById('outline');
 const scrimEl = document.getElementById('drawer-scrim');
@@ -55,6 +65,10 @@ const state = {
   eol: 'lf',
   saving: false,
   viewStale: false, // the rendered document behind the editor is out of date
+
+  viewVersion: null, // content hash of the document as rendered
+  commentWrite: null, // path of a comment being written; its change event is ours
+  commentMissed: false, // a change arrived during that write and was not shown
 };
 
 let expanded = new Set();
@@ -2090,6 +2104,7 @@ function showNotice(html) {
   docEl.innerHTML = `<div class="notice">${html}</div>`;
   tocEl.replaceChildren();
   state.activeId = null;
+  state.viewVersion = null; // nothing rendered, so no change event is old news
 }
 
 docEl.addEventListener('click', (event) => {
@@ -2099,6 +2114,11 @@ docEl.addEventListener('click', (event) => {
   if (copy) {
     onCopy(copy);
     return;
+  }
+
+  if (touching && canComment() && getSelection().isCollapsed && !event.target.closest('a')) {
+    const card = cardAt(event);
+    if (card) return openMenu(event.clientX, event.clientY, cardItems(card));
   }
 
   // A linked image belongs to its link; a broken one has nothing to show.
@@ -2192,7 +2212,7 @@ let loadToken = 0;
  */
 async function loadFile(
   rel,
-  { push = true, targetId = null, targetLine = null, restoreRatio = null, capture = true } = {},
+  { push = true, targetId = null, targetLine = null, restoreRatio = null, restoreTop = null, capture = true } = {},
 ) {
   const token = ++loadToken;
   // Whoever picked a file is done with the drawer they picked it from, and on a
@@ -2233,11 +2253,13 @@ async function loadFile(
 
   state.path = rel;
   state.viewStale = false;
+  state.viewVersion = data.version;
   document.title = `${data.title} · markdown-explorer`;
   refreshModebar();
 
   docEl.innerHTML = data.html; // 1. content in
   decorateCodeBlocks(); // 2. before mermaid, while the diagram source still exists
+  renderComments(); // also before anything measures: a card has a height
   state.headings = data.headings; // each carries its source line, for the jump into edit
   renderOutline(data.headings);
   markActiveFile(rel);
@@ -2247,7 +2269,11 @@ async function loadFile(
   if (data.hasMermaid) await renderMermaid(); // 4. heights settle
   if (token !== loadToken) return;
 
-  applyScroll(rel, targetId, restoreRatio); // 5. only now, scroll
+  highlightComments(); // paints ranges, moves nothing
+
+  // 5. only now, scroll
+  if (restoreTop !== null) contentEl.scrollTop = restoreTop;
+  else applyScroll(rel, targetId, restoreRatio);
   if (targetLine !== null) scrollToSourceLine(targetLine); // a search hit: its line, not just its section
 
   state.activeId = null; // 6. and recompute the outline highlight
@@ -2277,6 +2303,7 @@ function applyMode() {
   editorEl.hidden = !editing;
   saveBtn.hidden = !editing;
   document.documentElement.dataset.mode = state.mode;
+  hideCommentButton();
   refreshModebar();
 }
 
@@ -2646,10 +2673,478 @@ addEventListener('keydown', (event) => {
 
 // A tab closed mid-edit is the one case the in-app guards cannot cover.
 addEventListener('beforeunload', (event) => {
-  if (!isDirty()) return;
+  if (!isDirty() && !draftChanged()) return;
   event.preventDefault();
   event.returnValue = '';
 });
+
+// Review comments ---------------------------------------------------------
+
+/*
+ * Select a passage, say what is wrong with it, and the remark is written into the
+ * file as an HTML comment under that block. comments.js owns the text of one;
+ * render.js says where it can go. The save is the editor's own PUT, so there is
+ * no second way to write a document.
+ */
+
+const composerEl = document.createElement('form');
+composerEl.id = 'composer';
+composerEl.hidden = true;
+composerEl.setAttribute('aria-label', 'Comment');
+composerEl.innerHTML = `
+  <p class="composer-quote"></p>
+  <textarea rows="4" aria-label="Comment" placeholder="What should change?"></textarea>
+  <p class="composer-error" role="alert" hidden></p>
+  <div class="composer-actions">
+    <button type="button">Cancel</button>
+    <button type="submit" title="Ctrl+Enter">Save</button>
+  </div>`;
+const composerQuote = composerEl.querySelector('.composer-quote');
+const composerText = composerEl.querySelector('textarea');
+const composerError = composerEl.querySelector('.composer-error');
+const [composerCancel, composerSave] = composerEl.querySelectorAll('button');
+
+document.body.append(composerEl);
+
+/** The comment being typed: { rel, quote, initial, write }, or null. */
+let draft = null;
+const draftChanged = () => draft !== null && composerText.value !== draft.initial;
+
+// What is on the page but not in the document: our own cards, the copy buttons, and
+// the stylesheet mermaid puts inside every diagram.
+const NOT_PROSE = '.mdx-comment, button, style, script';
+
+/** Visits the document's text, and each comment card as a whole, in order. */
+function walkProse(root, { onText, onCard = () => {} }) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (node) => {
+    if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
+    if (node.matches('.mdx-comment')) onCard(node);
+    return node.matches(NOT_PROSE) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+  });
+  while (walker.nextNode()) onText(walker.currentNode);
+}
+
+/**
+ * The selected prose, and the last node that really holds some of it. A triple
+ * click ends its range at the start of the next block, so the range's own end
+ * would put the comment under the wrong paragraph.
+ */
+function readSelection() {
+  const selection = getSelection();
+  if (selection.rangeCount === 0 || selection.isCollapsed) return null;
+
+  const range = selection.getRangeAt(0);
+  if (!docEl.contains(range.startContainer)) return null;
+  const common = range.commonAncestorContainer;
+  const root = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
+  if (docEl.contains(root) && root.closest(NOT_PROSE)) return null;
+
+  let text = '';
+  let last = null;
+  walkProse(docEl.contains(root) ? root : docEl, {
+    onText(node) {
+      if (!range.intersectsNode(node)) return;
+      const from = node === range.startContainer ? range.startOffset : 0;
+      const to = node === range.endContainer ? range.endOffset : node.length;
+      const part = node.data.slice(from, to);
+      text += part;
+      if (part.trim() !== '') last = node;
+    },
+  });
+  return last && { range, last, quote: shortenQuote(text) };
+}
+
+/**
+ * The source lines of the block a node was rendered from. Its closest element
+ * with lines on it, unless raw html began between that element and the node, in
+ * which case the html's own marker is nearer.
+ */
+function sourceLinesOf(node) {
+  const block = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).closest('[data-line]');
+  const within = block ?? docEl;
+
+  let marker = null;
+  const walker = document.createTreeWalker(within, NodeFilter.SHOW_COMMENT);
+  while (walker.nextNode()) {
+    const comment = walker.currentNode;
+    if (!(comment.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+    if (comment.data.startsWith('mdx-lines ')) marker = comment;
+  }
+  if (marker) return JSON.parse(marker.data.slice('mdx-lines '.length));
+  if (!block) return null;
+
+  const { line, lineEnd, lineNote = lineEnd, lineIndent = '' } = block.dataset;
+  return { line: Number(line), note: Number(lineNote), indent: lineIndent };
+}
+
+// The menu ---
+
+const endRect = (range) => [...range.getClientRects()].at(-1) ?? range.getBoundingClientRect();
+
+const rangeHolds = (range, x, y) =>
+  [...range.getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
+
+const canComment = () => !state.readOnly && state.mode === 'view' && state.path !== null;
+
+/**
+ * The selection as it stood when the press began. On a Mac the browser selects
+ * the word under a right click by itself, so by the time contextmenu fires every
+ * word on the page looks like something the reader had selected.
+ */
+let pressed = null;
+
+const cardAt = ({ target, clientX, clientY }) =>
+  target.closest('.mdx-comment') ?? marked.find(({ range }) => rangeHolds(range, clientX, clientY))?.card;
+
+const cardItems = (card) => [
+  { label: 'Edit comment', run: () => editComment(card) },
+  { label: 'Delete comment', run: () => deleteComment(card) },
+];
+
+docEl.addEventListener('pointerdown', () => (pressed = readSelection()), true);
+
+docEl.addEventListener('contextmenu', (event) => {
+  const selected = pressed;
+  pressed = null;
+  // Shift asks for the browser's own menu, as it already does in Firefox.
+  if (!canComment() || event.shiftKey || touching) return;
+
+  const { clientX: x, clientY: y } = event;
+  const items = [];
+
+  if (selected && selected.last.isConnected && rangeHolds(selected.range, x, y)) {
+    const text = selected.range.toString();
+    items.push({ label: 'Add comment', run: () => startComment(selected) });
+    items.push({ label: 'Copy', run: () => copyText(text) }); // the one thing the browser's menu was good for here
+  }
+
+  const card = cardAt(event);
+  if (card) items.push(...cardItems(card));
+
+  if (items.length === 0) return; // nothing of ours here, so the browser's menu it is
+  event.preventDefault();
+  openMenu(x, y, items);
+});
+
+addEventListener('keydown', (event) => {
+  if (event.key !== 'c' || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || !lightboxEl.hidden || !canComment()) return;
+  const selected = readSelection();
+  if (!selected) return;
+  event.preventDefault();
+  startComment(selected);
+});
+
+/*
+ * Touch has no right click. Safari on iOS never fires contextmenu, and a long
+ * press on Android is how text gets selected in the first place. So there the
+ * selection brings up a button, and a tap on a card or a marked passage opens
+ * the menu. The button sits at the foot of the screen, away from the selection
+ * handles and the system's own callout, which stay with the text.
+ */
+let touching = matchMedia('(hover: none)').matches;
+addEventListener('pointerdown', (event) => (touching = event.pointerType === 'touch'), true);
+
+const commentBtn = document.createElement('button');
+commentBtn.id = 'comment-button';
+commentBtn.type = 'button';
+commentBtn.hidden = true;
+commentBtn.textContent = 'Add comment';
+document.body.append(commentBtn);
+
+let offered = null; // what the button would comment on
+
+function hideCommentButton() {
+  clearTimeout(hideCommentButton.timer);
+  commentBtn.hidden = true;
+  offered = null;
+}
+
+document.addEventListener('selectionchange', () => {
+  const selected = touching && canComment() && !draft ? readSelection() : null;
+  clearTimeout(hideCommentButton.timer);
+  if (selected) {
+    offered = selected;
+    commentBtn.hidden = false;
+  } else {
+    // Tapping the button can drop the selection before the tap becomes a click,
+    // so the button outlives it by long enough to be pressed.
+    hideCommentButton.timer = setTimeout(hideCommentButton, 400);
+  }
+});
+
+commentBtn.addEventListener('click', () => {
+  const selected = offered;
+  hideCommentButton();
+  if (selected) startComment(selected);
+});
+
+// The composer ---
+
+function placeNear(el, rect) {
+  // The on-screen keyboard takes the bottom half, so touch gets the top.
+  if (touching) {
+    el.style.left = `${(innerWidth - el.offsetWidth) / 2}px`;
+    el.style.top = '8px';
+    return;
+  }
+  el.style.left = `${Math.max(8, Math.min(rect.right - 20, innerWidth - el.offsetWidth - 8))}px`;
+  el.style.top = `${Math.max(8, Math.min(rect.bottom + 6, innerHeight - el.offsetHeight - 8))}px`;
+}
+
+function openComposer(next, rect) {
+  draft = next;
+  composerQuote.textContent = next.quote;
+  composerQuote.hidden = !next.quote;
+  composerText.value = next.initial;
+  composerError.hidden = true;
+  composerSave.disabled = false;
+  composerEl.hidden = false;
+  placeNear(composerEl, rect);
+  composerText.focus();
+}
+
+function closeComposer() {
+  draft = null;
+  composerEl.hidden = true;
+}
+
+const mayDropDraft = () => !draftChanged() || confirm('Discard this comment?');
+
+function showComposerError(message) {
+  composerError.textContent = message;
+  composerError.hidden = false;
+  composerSave.disabled = false;
+}
+
+function startComment(selected) {
+  // A live reload while the menu was up replaces the nodes that were selected.
+  const place = selected.last.isConnected ? sourceLinesOf(selected.last) : null;
+  if (!place || !mayDropDraft()) return;
+  closeComposer();
+
+  const rel = state.path;
+  const rect = endRect(selected.range);
+  const viewVersion = state.viewVersion;
+
+  // The source as rendered, kept so the block can be found again if somebody
+  // else writes the file while this is being typed. Not awaited here: iOS only
+  // raises the keyboard for a focus() made inside the tap itself.
+  const before = fetchRaw(rel);
+  before.catch(() => {}); // reported by the save that needs it
+
+  openComposer(
+    {
+      rel,
+      quote: selected.quote,
+      initial: '',
+      async write(source, text) {
+        const { source: rendered, version } = await before;
+        if (version !== viewVersion) return null; // the page was already behind the file
+        const at = followBlock(rendered, source, place);
+        if (at === null) return null;
+        return insertComment(source, at, place.indent, formatComment({ quote: selected.quote, text }));
+      },
+    },
+    rect,
+  );
+}
+
+/**
+ * Read, change, save against the version just read.
+ *
+ * @param {(source: string) => string|null|Promise<string|null>} change  null when its place is gone
+ * @returns {Promise<string|null>} what went wrong, or null
+ */
+async function writeComment(rel, change) {
+  const missing = 'That passage has changed on disk since. Copy your comment, close this, and select it again.';
+  const signedOut = 'Your session has ended. Sign in again in another tab, then retry.';
+
+  state.commentWrite = rel;
+  state.commentMissed = false;
+  let error = null;
+  try {
+    const raw = await fetchRaw(rel);
+    const source = await change(raw.source);
+    if (source === null) {
+      error = missing;
+    } else {
+      const res = await fetch(api(`api/file?path=${encodeURIComponent(rel)}`), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source, version: raw.version, eol: raw.eol }),
+      });
+      if (res.status === 409) error = 'This file changed on disk just now. Try again.';
+      else if (res.status === 401) error = signedOut;
+      else if (!res.ok) error = `Could not save (${res.status}).`;
+      // Claimed before the reload below has fetched it, because the watcher can
+      // report this write while that fetch is still out.
+      else if (rel === state.path) state.viewVersion = (await res.json()).version;
+    }
+  } catch (err) {
+    if (err.message === '401') error = signedOut;
+    else error = /^\d+$/.test(err.message) ? `Could not read ${rel} (${err.message}).` : 'Lost the server.';
+  }
+  state.commentWrite = null;
+
+  if (rel === state.path && state.mode === 'view') {
+    // To the pixel, not to the heading: the reader is in the middle of a page and
+    // the only thing that changed is a card beside the passage they picked.
+    if (error === null) await loadFile(rel, { push: false, restoreTop: contentEl.scrollTop });
+    else if (state.commentMissed) await reloadCurrent();
+  }
+  return error;
+}
+
+composerEl.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const current = draft;
+  const text = composerText.value.trim();
+  if (!current || composerSave.disabled) return;
+  if (text === '') return composerText.focus();
+
+  composerSave.disabled = true;
+  composerError.hidden = true;
+  const error = await writeComment(current.rel, (source) => current.write(source, text));
+  if (draft !== current) return;
+  if (error) showComposerError(error);
+  else closeComposer();
+});
+
+composerCancel.addEventListener('click', () => {
+  if (mayDropDraft()) closeComposer();
+});
+
+composerEl.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    if (mayDropDraft()) closeComposer();
+  } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    composerEl.requestSubmit();
+  }
+});
+
+// The cards ---
+
+/** Card --> { raw, line }, which is what finds its comment in the source again. */
+const cardSource = new WeakMap();
+
+/**
+ * A comment renders to nothing, so each of ours is given a card where it stands.
+ * Read off the rendered DOM rather than the source: one quoted inside a code block
+ * is text there, not a comment, and needs no rule to be left alone.
+ */
+function renderComments() {
+  const found = [];
+  const walker = document.createTreeWalker(docEl, NodeFilter.SHOW_COMMENT);
+  while (walker.nextNode()) {
+    const comment = parseComment(walker.currentNode.data);
+    if (comment) found.push([walker.currentNode, comment]);
+  }
+
+  for (const [node, { quote, text }] of found) {
+    const card = document.createElement('aside');
+    card.className = 'mdx-comment';
+    card.setAttribute('aria-label', 'Review comment');
+    cardSource.set(card, { raw: `<!--${node.data}-->`, line: sourceLinesOf(node)?.line ?? 0, quote, text });
+
+    const body = document.createElement('div');
+    body.className = 'mdx-comment-text';
+    body.textContent = text;
+    card.append(body);
+
+    if (!state.readOnly) card.title = 'Right-click to edit or delete';
+    node.replaceWith(card);
+  }
+}
+
+let marked = []; // { card, range } for each passage on the page that is marked
+
+/**
+ * Mark the passages the cards quote. The Custom Highlight API paints a range
+ * without touching the DOM; a browser without it shows the card and no mark.
+ *
+ * Matching ignores whitespace, because a quote was collapsed to one line. A quote
+ * that occurs twice in its block is left unmarked rather than marked in the wrong
+ * place.
+ */
+function highlightComments() {
+  marked = [];
+  if (!globalThis.CSS?.highlights) return;
+  CSS.highlights.delete('mdx-comment');
+  const cards = docEl.querySelectorAll('.mdx-comment');
+  if (cards.length === 0) return;
+
+  let prose = '';
+  const at = []; // for each character of prose, the text node and offset it came from
+  const before = new Map(); // card --> how much prose precedes it
+  walkProse(docEl, {
+    onCard: (card) => before.set(card, prose.length),
+    onText(node) {
+      for (let i = 0; i < node.length; i++) {
+        if (/\s/.test(node.data[i])) continue;
+        prose += node.data[i];
+        at.push([node, i]);
+      }
+    },
+  });
+
+  const squash = (s) => s.replace(/\s+/g, '');
+  for (const card of cards) {
+    const { quote } = cardSource.get(card);
+    if (!quote) continue;
+    const parts = quote.split(ELLIPSIS);
+    const head = squash(parts[0]);
+    const tail = squash(parts.at(-1));
+
+    const tailAt = prose.lastIndexOf(tail, before.get(card) - tail.length);
+    const headAt = parts.length === 1 ? tailAt : prose.lastIndexOf(head, tailAt);
+    if (tail === '' || tailAt === -1 || headAt === -1) continue;
+
+    let block = card.previousElementSibling;
+    while (block?.matches('.mdx-comment')) block = block.previousElementSibling;
+    let blockText = '';
+    walkProse(block ?? card.parentElement, { onText: (node) => (blockText += squash(node.data)) });
+    if (blockText.split(head).length > 2) continue;
+
+    const range = new Range();
+    range.setStart(...at[headAt]);
+    const [endNode, endOffset] = at[tailAt + tail.length - 1];
+    range.setEnd(endNode, endOffset + 1);
+    marked.push({ card, range });
+  }
+  CSS.highlights.set('mdx-comment', new Highlight(...marked.map(({ range }) => range)));
+}
+
+function editComment(card) {
+  if (!mayDropDraft()) return;
+  const { raw, line, quote, text } = cardSource.get(card);
+  openComposer(
+    {
+      rel: state.path,
+      quote,
+      initial: text,
+      write: (source, edited) => replaceComment(source, raw, line, formatComment({ quote, text: edited })),
+    },
+    card.getBoundingClientRect(),
+  );
+}
+
+async function deleteComment(card) {
+  if (!confirm('Delete this comment?')) return;
+  const { raw, line } = cardSource.get(card);
+  const rel = state.path;
+  let gone = false;
+  const error = await writeComment(rel, (source) => {
+    const next = replaceComment(source, raw, line, null);
+    gone = next === null;
+    return next;
+  });
+  if (gone) return reloadCurrent(); // somebody else resolved it first
+  if (error) showBanner(error, [{ label: 'Dismiss', run: hideBanner }]);
+}
 
 // Live reload -------------------------------------------------------------
 
@@ -2672,6 +3167,14 @@ function connectEvents(rel) {
     // reloadCurrent re-renders the document and would throw the editor away with
     // it, so an open editor handles its own changes.
     if (state.mode === 'edit') return onDiskChangeWhileEditing(message);
+
+    // A comment written from this page reloads the document itself, holding the
+    // scroll still, which the reload below would not.
+    if (message.type === 'file-changed' && state.commentWrite === message.path) {
+      state.commentMissed = true;
+      return;
+    }
+    if (message.type === 'file-changed' && message.version === state.viewVersion) return;
 
     if (message.type === 'file-changed') reloadCurrent();
     else if (message.type === 'file-deleted') showNotice(`<p>${escapeHtml(rel)} was deleted.</p>`);

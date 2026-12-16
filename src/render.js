@@ -92,6 +92,65 @@ const splitHash = (href) => {
   return i === -1 ? [href, ''] : [href.slice(0, i), href.slice(i)];
 };
 
+const isBlank = (line) => line === undefined || line.trim() === '';
+
+/** The whitespace that puts a line at a list item's content column, tabs kept as tabs. */
+function itemIndent(line, parentIndent) {
+  const marker = /^[ \t]*(?:[-*+]|\d{1,9}[.)])/.exec(line.slice(parentIndent.length))?.[0] ?? '';
+  const gap = /^[ \t]*/.exec(line.slice(parentIndent.length + marker.length))[0];
+  // An empty item, or one that opens with indented code: content starts one column on.
+  const taken = gap === '' || gap.length > 4 ? ' ' : gap;
+  return parentIndent + marker.replace(/[^\t]/g, ' ') + taken;
+}
+
+/**
+ * Where a review comment on each block can go without changing what the document
+ * says, to CommonMark or to md-to-docx: the line to insert it before, and the
+ * indent that keeps it inside its list item.
+ *
+ * Never inside a table or a blockquote. A line in the middle of a table ends it,
+ * and md-to-docx prints a comment that sits behind a `>` as text. So a block in
+ * one of those goes after the outermost of them.
+ */
+function notePlaces(tokens, lines) {
+  const places = new Map();
+  const stack = [];
+
+  tokens.forEach((token, i) => {
+    if (token.nesting === -1) return stack.pop();
+
+    if (token.block && token.map) {
+      const entry = { token, indent: '' };
+      const parentItem = stack.findLast((e) => e.token.type === 'list_item_open');
+      entry.indent = parentItem?.indent ?? '';
+      if (token.type === 'list_item_open') {
+        const sameLine = parentItem?.token.map[0] === token.map[0];
+        entry.indent = itemIndent(lines[token.map[0]], sameLine ? parentItem.indent : '');
+      }
+
+      const chain = [...stack, entry];
+      const barrier = chain.find((e) => e.token.type === 'table_open' || e.token.type === 'blockquote_open');
+      const { token: target, indent } = barrier ?? entry;
+
+      let [from, at] = target.map;
+      // A tight item's own text is a hidden paragraph, and stops short of the
+      // items nested under it.
+      const first = tokens[i + 1];
+      if (target.type === 'list_item_open' && first?.type === 'paragraph_open' && first.hidden) at = first.map[1];
+      while (at - 1 > from && isBlank(lines[at - 1])) at--;
+      // An unclosed fence runs to the end of the file, so after it is still inside.
+      if (target.type === 'fence' && !(at - from > 1 && /^[\s>]*(?:`{3,}|~{3,})\s*$/.test(lines[at - 1]))) at = from;
+
+      places.set(token, { at, indent });
+      if (token.nesting === 1) stack.push(entry);
+    } else if (token.nesting === 1) {
+      stack.push({ token, indent: stack.at(-1)?.indent ?? '' });
+    }
+  });
+
+  return places;
+}
+
 function createRenderer() {
   const md = new MarkdownIt({
     html: true,
@@ -139,12 +198,27 @@ function createRenderer() {
   // had at the top of the view rather than only on the section's heading. The
   // frontmatter was cut off before parsing, so lineOffset adds it back.
   md.core.ruler.push('source_lines', (state) => {
-    for (const token of state.tokens) {
-      if (!token.block || !token.map || token.nesting === -1) continue;
-      token.attrSet('data-line', String(token.map[0] + state.env.lineOffset));
-      token.attrSet('data-line-end', String(token.map[1] + state.env.lineOffset));
+    const { lineOffset } = state.env;
+    const places = notePlaces(state.tokens, state.src.split('\n'));
+    for (const [token, { at, indent }] of places) {
+      const [line, end] = token.map;
+      if (token.type === 'html_block') {
+        token.meta = { line: line + lineOffset, note: at + lineOffset, indent };
+        continue;
+      }
+      token.attrSet('data-line', String(line + lineOffset));
+      token.attrSet('data-line-end', String(end + lineOffset));
+      // Only where they say something data-line-end does not.
+      if (at !== end) token.attrSet('data-line-note', String(at + lineOffset));
+      if (indent) token.attrSet('data-line-indent', indent);
     }
   });
+
+  // Raw html has no element of ours to carry its lines, and wrapping it would
+  // break markup that opens in one block and closes in another. A comment node
+  // can sit anywhere, so the lines travel in one just ahead of it.
+  md.renderer.rules.html_block = (tokens, idx) =>
+    `<!--mdx-lines ${JSON.stringify(tokens[idx].meta)}-->${tokens[idx].content}`;
 
   // markdown-it returns a highlighter's <pre> as it is and drops the token's
   // attributes, so a fence has to put its source lines on by hand.

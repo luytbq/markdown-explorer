@@ -1,0 +1,302 @@
+import { test, expect } from '@playwright/test';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+import { launch, menuItem, saveOnDisk, scrollPart, scrollTop, spySettled } from './helpers.js';
+
+let root;
+let base;
+let stop;
+
+test.beforeAll(async () => {
+  ({ root, base, stop } = await launch());
+});
+
+test.afterAll(() => stop());
+
+const FILLER = Array.from({ length: 40 }, (_, i) => `Filler ${i + 1}.`).join('\n\n');
+const DOC = `# Review
+
+First paragraph with a weak claim in it.
+
+Second paragraph.
+
+\`\`\`html
+<!-- [markdown-explorer-comment] only an example -->
+\`\`\`
+
+## Long
+
+${FILLER}
+`;
+const FIRST = 'First paragraph with a weak claim in it.';
+
+const composer = (page) => page.locator('body > #composer');
+const cards = (page) => page.locator('#doc .mdx-comment');
+const onDisk = () => fs.readFile(path.join(root, 'review.md'), 'utf8');
+
+async function open(page, at = base) {
+  await saveOnDisk(root, 'review.md', DOC);
+  await page.goto(`${at}/?path=review.md`);
+  await expect(page.locator('#doc h1')).toHaveText('Review');
+  await expect(page.locator('html[data-live="on"]')).toHaveCount(1);
+}
+
+/** Select `text`, which must sit inside one text node. */
+const select = (page, text) =>
+  page.evaluate((needle) => {
+    const walker = document.createTreeWalker(document.getElementById('doc'), NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const at = walker.currentNode.data.indexOf(needle);
+      if (at === -1) continue;
+      getSelection().setBaseAndExtent(walker.currentNode, at, walker.currentNode, at + needle.length);
+      return;
+    }
+    throw new Error(`not on the page: ${needle}`);
+  }, text);
+
+/** Right-click the middle of whatever is selected. */
+async function rightClickSelection(page) {
+  const { x, y } = await page.evaluate(() => {
+    const r = getSelection().getRangeAt(0).getClientRects()[0];
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  await page.mouse.click(x, y, { button: 'right' });
+}
+
+async function addComment(page) {
+  await rightClickSelection(page);
+  await menuItem(page, 'Add comment').click();
+}
+
+async function comment(page, passage, text) {
+  await select(page, passage);
+  await addComment(page);
+  await composer(page).locator('textarea').fill(text);
+  await composer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(composer(page)).toBeHidden();
+}
+
+test('a comment on a selection is written under its block, shown, and marked', async ({ page }) => {
+  await open(page);
+  await comment(page, 'weak claim', 'cite a source\nor cut it');
+
+  expect(await onDisk()).toBe(
+    DOC.replace(FIRST, `${FIRST}\n<!-- [markdown-explorer-comment] on "weak claim": cite a source<br>or cut it -->`),
+  );
+  await expect(cards(page)).toHaveCount(1); // the one in the code block is an example, not a comment
+  await expect(cards(page)).toHaveText('cite a source\nor cut it'); // the remark alone, the passage is marked above it
+  expect(await page.evaluate(() => [...CSS.highlights.get('mdx-comment')].map(String))).toEqual(['weak claim']);
+});
+
+test('a triple click comments on its own paragraph, not the next', async ({ page }) => {
+  await open(page);
+  await page.locator('#doc p', { hasText: 'First paragraph' }).click({ clickCount: 3 });
+  await addComment(page);
+  await composer(page).locator('textarea').fill('rewrite');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(cards(page)).toHaveCount(1);
+  expect(await onDisk()).toContain(`${FIRST}\n<!-- [markdown-explorer-comment] on "${FIRST}": rewrite -->`);
+});
+
+test('commenting leaves the page scrolled where it was', async ({ page }) => {
+  await open(page);
+  const before = await scrollPart(page, 0.5);
+  await spySettled(page); // a scroll event still on its way would close the menu
+  const passage = await page.evaluate(() => {
+    const pane = document.getElementById('content').getBoundingClientRect();
+    return [...document.querySelectorAll('#doc p')].find((p) => p.getBoundingClientRect().top > pane.top + 100).textContent;
+  });
+
+  // Hold the answer until the watcher has reported the write, so its event cannot
+  // win the race and reload to the section heading.
+  await page.route('**/api/file?*', async (route) => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.fulfill({ response });
+  });
+
+  // Every position the pane passes through, because the final one is right either way.
+  await page.evaluate(() => {
+    window.tops = [];
+    const pane = document.getElementById('content');
+    pane.addEventListener('scroll', () => window.tops.push(pane.scrollTop));
+  });
+  await comment(page, passage, 'why?');
+  await page.waitForTimeout(400);
+
+  expect(await scrollTop(page)).toBe(before);
+  expect((await page.evaluate(() => window.tops)).filter((top) => top !== before)).toEqual([]);
+});
+
+test('a comment can be edited and deleted', async ({ page }) => {
+  await open(page);
+  await comment(page, 'weak claim', 'first try');
+
+  await cards(page).click({ button: 'right' });
+  await menuItem(page, 'Edit comment').click();
+  await expect(composer(page).locator('textarea')).toHaveValue('first try');
+  await composer(page).locator('textarea').fill('second try');
+  await composer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(cards(page)).toContainText('second try');
+  expect(await onDisk()).toContain('on "weak claim": second try -->');
+
+  page.once('dialog', (dialog) => dialog.accept());
+  // The marked passage answers for its card.
+  await page.evaluate(() => getSelection().removeAllRanges());
+  const passage = await page.evaluate(() => {
+    const r = [...CSS.highlights.get('mdx-comment')][0].getClientRects()[0];
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  await page.mouse.click(passage.x, passage.y, { button: 'right' });
+  await menuItem(page, 'Delete comment').click();
+  await expect(cards(page)).toHaveCount(0);
+  expect(await onDisk()).toBe(DOC);
+});
+
+test('a comment removed on disk leaves the page', async ({ page }) => {
+  await open(page);
+  await comment(page, 'weak claim', 'cite a source');
+  await saveOnDisk(root, 'review.md', DOC.replace('a weak claim', 'a sourced claim'));
+  await expect(page.locator('#doc')).toContainText('a sourced claim');
+  await expect(cards(page)).toHaveCount(0);
+});
+
+test('a comment finds its paragraph again when the file moves underneath it', async ({ page }) => {
+  await open(page);
+  await select(page, 'weak claim');
+  await addComment(page);
+  await composer(page).locator('textarea').fill('cite');
+
+  const moved = DOC.replace('# Review\n', '# Review\n\nInserted by somebody else.\n');
+  await saveOnDisk(root, 'review.md', moved);
+  await expect(page.locator('#doc')).toContainText('Inserted by somebody else.');
+  await composer(page).getByRole('button', { name: 'Save' }).click();
+
+  await expect(cards(page)).toHaveCount(1);
+  expect(await onDisk()).toBe(moved.replace(FIRST, `${FIRST}\n<!-- [markdown-explorer-comment] on "weak claim": cite -->`));
+});
+
+test('a comment whose paragraph was rewritten is refused and kept', async ({ page }) => {
+  await open(page);
+  await select(page, 'weak claim');
+  await addComment(page);
+  await composer(page).locator('textarea').fill('cite');
+
+  const rewritten = DOC.replace(FIRST, 'Nothing like it.');
+  await saveOnDisk(root, 'review.md', rewritten);
+  await expect(page.locator('#doc')).toContainText('Nothing like it.');
+  await composer(page).getByRole('button', { name: 'Save' }).click();
+
+  await expect(composer(page).locator('.composer-error')).toContainText('changed on disk');
+  await expect(composer(page).locator('textarea')).toHaveValue('cite');
+  expect(await onDisk()).toBe(rewritten);
+});
+
+test('read-only shows comments and offers no way to write one', async ({ page }) => {
+  const other = await launch({ readOnly: true });
+  try {
+    await saveOnDisk(other.root, 'review.md', `${FIRST}\n<!-- [markdown-explorer-comment] cite -->\n`);
+    await page.goto(`${other.base}/?path=review.md`);
+    await expect(cards(page)).toContainText('cite');
+    await cards(page).click({ button: 'right' });
+    await expect(page.locator('#ctx-menu')).toBeHidden();
+    await select(page, 'weak claim');
+    await rightClickSelection(page);
+    await expect(page.locator('#ctx-menu')).toBeHidden();
+    await page.keyboard.press('c');
+    await expect(composer(page)).toBeHidden();
+  } finally {
+    await other.stop();
+  }
+});
+
+test('the watcher reporting our comment mid-reload does not start a second reload', async ({ page }) => {
+  await open(page);
+  let renders = 0;
+  await page.route('**/api/file?*', async (route) => {
+    if (route.request().method() === 'GET') {
+      renders++;
+      await new Promise((resolve) => setTimeout(resolve, 500)); // well past the watcher's debounce
+    }
+    await route.continue();
+  });
+  await comment(page, 'weak claim', 'cite');
+  await expect(cards(page)).toHaveCount(1);
+  await page.waitForTimeout(200);
+  expect(renders).toBe(1);
+});
+
+test('a right click away from the selection keeps the browser menu', async ({ page }) => {
+  await open(page);
+  // What macOS does on its own: the word under the press is selected before
+  // contextmenu fires. Done by hand so it happens on every platform.
+  await page.evaluate(() => {
+    document.getElementById('doc').addEventListener(
+      'mousedown',
+      (event) => getSelection().selectAllChildren(event.target),
+      true,
+    );
+  });
+  await page.locator('#doc p', { hasText: 'Second paragraph' }).click({ button: 'right', position: { x: 20, y: 10 } });
+  expect(await page.evaluate(() => String(getSelection()).trim())).not.toBe('');
+  await expect(page.locator('#ctx-menu')).toBeHidden();
+});
+
+test('c comments on the selection', async ({ page }) => {
+  await open(page);
+  await select(page, 'weak claim');
+  await page.keyboard.press('c');
+  await expect(composer(page).locator('.composer-quote')).toHaveText('weak claim');
+  await expect(composer(page).locator('textarea')).toHaveValue('');
+});
+
+test.describe('on a touchscreen', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('a selection offers a button, and a tap on the card edits it', async ({ page }) => {
+    await open(page);
+    await select(page, 'weak claim');
+    await page.locator('body > #comment-button').tap();
+    await expect(composer(page).locator('textarea')).toBeFocused();
+    await composer(page).locator('textarea').fill('cite');
+    await composer(page).getByRole('button', { name: 'Save' }).tap();
+    await expect(composer(page)).toBeHidden();
+    expect(await onDisk()).toContain('on "weak claim": cite -->');
+
+    await cards(page).tap();
+    await menuItem(page, 'Edit comment').tap();
+    await composer(page).locator('textarea').fill('cite it');
+    await composer(page).getByRole('button', { name: 'Save' }).tap();
+    await expect(cards(page)).toContainText('cite it');
+  });
+
+  test('the button survives the tap that drops the selection, then goes', async ({ page }) => {
+    await open(page);
+    const offer = page.locator('body > #comment-button');
+    await select(page, 'weak claim');
+    await expect(offer).toBeVisible();
+    // iOS collapses the selection between touchstart and click.
+    await page.evaluate(async () => {
+      getSelection().removeAllRanges();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      document.getElementById('comment-button').click();
+    });
+    await expect(composer(page).locator('.composer-quote')).toHaveText('weak claim');
+
+    await composer(page).getByRole('button', { name: 'Cancel' }).tap();
+    await select(page, 'weak claim');
+    await expect(offer).toBeVisible();
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await expect(offer).toBeHidden();
+  });
+});
+
+test('a mouse selection raises no button', async ({ page }) => {
+  await open(page);
+  await page.mouse.click(600, 400);
+  await select(page, 'weak claim');
+  await page.waitForTimeout(100);
+  await expect(page.locator('body > #comment-button')).toBeHidden();
+});

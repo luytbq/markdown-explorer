@@ -21,6 +21,7 @@ That serves the current directory and opens a tab. Nothing to configure.
 - A filter box over the tree, on `/`. It matches loose letters anywhere along the path, so `dcgui` finds `docs/guide.md`, and it ignores accents, so `tailieu` finds `tài-liệu.md`. Clearing it puts the tree back exactly as you had it.
 - The same box searches file contents, not just names: a Name / Text toggle switches it. Text mode lists the matching lines under each file, ignoring accents the same way, so `ca phe` finds a line that says `cà phê`. Clicking a hit opens the file on the section that holds it.
 - Two modes for the document: read it, or edit it. Edit shows the file exactly as it sits on disk, frontmatter and HTML comments included, and saves it back. It opens on the section you were reading, with the cursor already there.
+- Review comments: select a passage, right-click it, and the remark is saved into the file as an HTML comment under that passage, ready for a person or an AI agent to act on.
 - Switching between files puts you back where you stopped reading, down to the pixel. If the file changed while you were away, you land on the heading you were on instead.
 - Live reload. Save in your editor, the document updates, and you stay on the heading you were reading rather than being thrown back to the top.
 - An outline that tracks your scroll position, including the last section of a document even when it is too short to fill the screen.
@@ -43,6 +44,25 @@ The bar above the document has two modes. **Edit** replaces the rendered page wi
 If the file changes on disk while you have it open, the editor says so rather than choosing for you. An untouched buffer just picks the new content up. A buffer with unsaved work in it is left exactly as you typed it, and you decide whether to keep yours or take theirs. Saving on top of a file that moved underneath you is a conflict, not a silent overwrite.
 
 `--read-only` takes the editor away entirely and gives you back the viewer.
+
+## Review comments
+
+Select text in the rendered document, right-click the selection and pick **Add comment** (or press `c`). What you type is written into the file, on a line of its own right under the block you selected from:
+
+```markdown
+The refund is processed quickly.
+<!-- [markdown-explorer-comment] on "processed quickly": how quickly? state the SLA -->
+```
+
+The app shows each one as a card and marks the passage it quotes. Right-click either to edit or delete the comment. On a touchscreen, select text and tap the **Add comment** button, or tap a card for the same menu. Shift with a right click still gives you the browser's own menu. Everywhere else it is an ordinary HTML comment, so it renders to nothing.
+
+Every comment is one line and starts with `[markdown-explorer-comment]`, so the whole review is one search away. To have an AI agent work through it:
+
+> Find every `[markdown-explorer-comment]` in docs/, make the change each one asks for, then delete that comment's line.
+
+The page reloads as the agent saves, and the cards disappear as it resolves them. A line break in a comment is stored as `<br>`, and `--&gt;` stands for a literal `-->`.
+
+Comments are safe around [md-to-docx](https://www.npmjs.com/package/@luytbq43/md-to-docx): they never reach the .docx, and they are kept out of its `@style` blocks, tables and quotes, where an extra line would change the output. `--read-only` shows comments and cannot add them.
 
 ## Usage
 
