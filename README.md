@@ -47,7 +47,7 @@ If the file changes on disk while you have it open, the editor says so rather th
 
 ## Review comments
 
-Select text in the rendered document, right-click the selection and pick **Add comment** (or press `c`). What you type is written into the file, on a line of its own right under the block you selected from:
+Select text in the rendered document, right-click the selection and pick **Add comment** (or press `c`, or Ctrl+K, which on a passage that already has a comment edits that comment instead). What you type is written into the file, on a line of its own right under the block you selected from:
 
 ```markdown
 The refund is processed quickly.

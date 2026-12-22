@@ -2756,7 +2756,61 @@ function readSelection() {
       if (part.trim() !== '') last = node;
     },
   });
-  return last && { range, last, quote: shortenQuote(text) };
+  return last && { range, last, quote: shortenQuote(uniqueQuote(range, root) ?? text) };
+}
+
+const TEXT_BLOCK = 'p, li, td, th, h1, h2, h3, h4, h5, h6, dt, dd, summary, figcaption';
+
+/**
+ * The selection widened word by word until it occurs once in its block, or null
+ * when it already does. A word like "CAS" said four times in one table is a quote
+ * that points nowhere: highlightComments refuses to guess, and neither can whoever
+ * reads the comment in the source. The block is the outermost one, because every
+ * comment on a table lands after the whole table. Widening stays inside the cell
+ * or paragraph, where neighbouring text nodes really are neighbouring words.
+ */
+function uniqueQuote(range, root) {
+  const unit = docEl.contains(root) ? root.closest(TEXT_BLOCK) : null;
+  if (!unit) return null;
+  let block = unit;
+  while (block.parentElement !== docEl) block = block.parentElement;
+
+  const squash = (s) => s.replace(/\s+/g, '');
+  let blockText = '';
+  walkProse(block, { onText: (node) => (blockText += squash(node.data)) });
+  const once = (s) => squash(s) !== '' && blockText.split(squash(s)).length === 2;
+
+  let text = '';
+  let from = null;
+  let to = null;
+  walkProse(unit, {
+    onText(node) {
+      if (range.intersectsNode(node)) {
+        from ??= text.length + (node === range.startContainer ? range.startOffset : 0);
+        to = text.length + (node === range.endContainer ? range.endOffset : node.length);
+      }
+      text += node.data;
+    },
+  });
+  if (from === null || once(text.slice(from, to))) return null;
+
+  const wordBefore = (i) => {
+    while (i > 0 && /\s/.test(text[i - 1])) i--;
+    while (i > 0 && !/\s/.test(text[i - 1])) i--;
+    return i;
+  };
+  const wordAfter = (i) => {
+    while (i < text.length && /\s/.test(text[i])) i++;
+    while (i < text.length && !/\s/.test(text[i])) i++;
+    return i;
+  };
+  for (let left = true; from > 0 || to < text.length; left = !left) {
+    if (left && from > 0) from = wordBefore(from);
+    else if (to < text.length) to = wordAfter(to);
+    else from = wordBefore(from);
+    if (once(text.slice(from, to))) return text.slice(from, to);
+  }
+  return null; // the whole cell repeats elsewhere in the block: nothing narrower will do
 }
 
 /**
@@ -2838,6 +2892,40 @@ addEventListener('keydown', (event) => {
   if (!selected) return;
   event.preventDefault();
   startComment(selected);
+});
+
+/**
+ * The comment the selection is on: inside its card, or touching its marked
+ * passage. A click on a marked word leaves a collapsed selection there, so that
+ * counts too.
+ */
+function cardAtSelection() {
+  const selection = getSelection();
+  if (selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  if (!docEl.contains(range.startContainer)) return null;
+  const node = range.startContainer;
+  const card = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).closest('.mdx-comment');
+  if (card) return card;
+  return (
+    marked.find(
+      (m) => m.range.compareBoundaryPoints(Range.START_TO_END, range) >= 0 && m.range.compareBoundaryPoints(Range.END_TO_START, range) <= 0,
+    )?.card ?? null
+  );
+}
+
+// Ctrl+K: edit the comment under the selection, else comment on the selection,
+// else nothing. It also takes the key from the browser, which would otherwise
+// jump to its own search bar.
+addEventListener('keydown', (event) => {
+  if (event.key.toLowerCase() !== 'k' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || !lightboxEl.hidden || !canComment()) return;
+  const card = cardAtSelection();
+  const selected = card ? null : readSelection();
+  if (!card && !selected) return;
+  event.preventDefault();
+  if (card) editComment(card);
+  else startComment(selected);
 });
 
 /*

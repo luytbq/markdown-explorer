@@ -89,6 +89,24 @@ test('a comment on a selection is written under its block, shown, and marked', a
   expect(await page.evaluate(() => [...CSS.highlights.get('mdx-comment')].map(String))).toEqual(['weak claim']);
 });
 
+test('a word repeated in its table is quoted with enough around it to find the one selected', async ({ page }) => {
+  await saveOnDisk(root, 'review.md', '| a | b |\n|---|---|\n| lock with CAS here | x |\n| later on, write by CAS, hold it | CAS again |\n');
+  await page.goto(`${base}/?path=review.md`);
+  await expect(page.locator('#doc table')).toBeVisible();
+  await page.evaluate(() => {
+    const node = [...document.querySelectorAll('#doc td')][2].firstChild;
+    const at = node.data.indexOf('CAS');
+    getSelection().setBaseAndExtent(node, at, node, at + 3);
+  });
+  await addComment(page);
+  await composer(page).locator('textarea').fill('spell it out');
+  await composer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(cards(page)).toHaveCount(1);
+
+  expect(await onDisk()).toContain('<!-- [markdown-explorer-comment] on "by CAS": spell it out -->');
+  expect(await page.evaluate(() => [...CSS.highlights.get('mdx-comment')].map(String))).toEqual(['by CAS']);
+});
+
 test('a triple click comments on its own paragraph, not the next', async ({ page }) => {
   await open(page);
   await page.locator('#doc p', { hasText: 'First paragraph' }).click({ clickCount: 3 });
@@ -250,6 +268,32 @@ test('c comments on the selection', async ({ page }) => {
   await page.keyboard.press('c');
   await expect(composer(page).locator('.composer-quote')).toHaveText('weak claim');
   await expect(composer(page).locator('textarea')).toHaveValue('');
+});
+
+test('Ctrl+K comments on the selection', async ({ page }) => {
+  await open(page);
+  await select(page, 'weak claim');
+  await page.keyboard.press('Control+k');
+  await expect(composer(page).locator('.composer-quote')).toHaveText('weak claim');
+  await expect(composer(page).locator('textarea')).toHaveValue('');
+});
+
+test('Ctrl+K on a marked passage edits its comment', async ({ page }) => {
+  await open(page);
+  await saveOnDisk(root, 'review.md', DOC.replace(FIRST, `${FIRST}\n<!-- [markdown-explorer-comment] on "weak claim": cite it -->`));
+  await expect(cards(page)).toHaveCount(1);
+  await select(page, 'claim');
+  await page.evaluate(() => getSelection().collapseToStart()); // where a click on the word leaves it
+  await page.keyboard.press('Control+k');
+  await expect(composer(page).locator('textarea')).toHaveValue('cite it');
+});
+
+test('Ctrl+K with nothing selected does nothing', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await page.keyboard.press('Control+k');
+  await page.waitForTimeout(200); // the composer opens synchronously, so this is margin, not a race
+  await expect(composer(page)).toBeHidden();
 });
 
 const THREE = `${DOC.replace(FIRST, `${FIRST}\n<!-- [markdown-explorer-comment] on "weak claim": near the top -->`)
