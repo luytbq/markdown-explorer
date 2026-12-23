@@ -27,6 +27,7 @@ const commentCountEl = document.getElementById('comment-count');
 const commentListEl = document.getElementById('comment-list');
 const themeBtn = document.getElementById('theme');
 const signOutBtn = document.getElementById('sign-out');
+const shutdownBtn = document.getElementById('shutdown');
 const appVersionEl = document.getElementById('app-version');
 const toggleLeftBtn = document.getElementById('toggle-left');
 const toggleRightBtn = document.getElementById('toggle-right');
@@ -3425,9 +3426,15 @@ function offlineCommand() {
  * overlay covers it without touching the DOM underneath, so an unsaved buffer
  * survives and can be saved once the server is back.
  */
-function serverLost() {
+function serverLost({ stopped = false } = {}) {
   if (offline) return;
   offline = true;
+  document.getElementById('offline-title').textContent = stopped
+    ? 'markdown-explorer was stopped'
+    : 'markdown-explorer has stopped';
+  document.getElementById('offline-reason').textContent = stopped
+    ? 'You stopped the server from this page. This tab can be closed.'
+    : 'The server behind this page is not running, so what was on screen may no longer match the files.';
   // The browser's own EventSource retry would race the probe; the probe reopens it.
   state.events?.close();
   state.eventsBroken = true;
@@ -3463,6 +3470,35 @@ async function probeServer() {
   loadTree();
   // onopen sees eventsBroken and resyncs the document or the editor.
   if (state.path) connectEvents(state.path);
+}
+
+shutdownBtn.addEventListener('click', () => {
+  if (isDirty()) return showBanner('Save or discard your changes before stopping markdown-explorer.');
+  showBanner('Stop markdown-explorer? Every open tab of it loses the server.', [
+    { label: 'Stop', run: stopServer },
+    { label: 'Cancel', run: hideBanner },
+  ]);
+});
+
+async function stopServer() {
+  hideBanner();
+  let res;
+  try {
+    res = await fetch(api('api/shutdown'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+  } catch {
+    return serverLost();
+  }
+  if (res.status === 401) return sessionEnded();
+  if (!res.ok) return showBanner(`Could not stop markdown-explorer (${res.status}).`, [{ label: 'OK', run: hideBanner }]);
+
+  serverLost({ stopped: true });
+  // Browsers only let a script close a tab that a script opened, or one that has
+  // never navigated; otherwise this does nothing and the overlay above stays.
+  window.close();
 }
 
 /** One failure may be a blip; a probe that also fails is a server that is gone. */
@@ -3550,6 +3586,7 @@ async function loadConfig() {
       const config = await res.json();
       state.readOnly = config.readOnly === true;
       signOutBtn.hidden = config.auth !== true;
+      shutdownBtn.hidden = config.shutdown !== true;
       if (typeof config.title === 'string' && config.title) {
         state.appTitle = config.title;
         applyTitle();

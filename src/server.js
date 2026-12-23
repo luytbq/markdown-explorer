@@ -152,6 +152,8 @@ export function createApp({
   password = null,
   title = null,
   latestVersion = () => null,
+  // The process belongs to whoever called createApp, so stopping it is theirs too.
+  onShutdown = null,
 }) {
   // A change reported to the page makes it refresh the explorer, which marks the
   // files holding comments; inside the cached second it would get the old answer.
@@ -450,6 +452,23 @@ export function createApp({
    * whatever the current contents are, and the reader has already confirmed it on
    * the client. Same three locks the other writes wear, in the same order.
    */
+  /**
+   * Stop the server from the page. It touches no file, but it wears the same
+   * locks as a write: without Origin, any site the reader visits could end their
+   * session with one fetch, and --read-only is how a server is shared with people
+   * who should not be able to switch it off.
+   */
+  function handleShutdown(req, res) {
+    if (!onShutdown) return sendText(res, 404, 'Not found');
+    if (readOnly) return sendText(res, 403, 'Read-only. Stop the server where it was started.');
+    if (!originAllowed(req)) return sendText(res, 403, 'Forbidden origin');
+    if (!isJson(req)) return sendText(res, 415, 'Expected application/json');
+
+    // After the response is out, or the page cannot tell a stop from a crash.
+    res.once('finish', () => onShutdown());
+    sendJson(res, 200, { stopped: true });
+  }
+
   async function handleDelete(req, res, relPosix) {
     if (readOnly) return sendText(res, 403, 'Read-only. Restart without --read-only to save.');
     if (!originAllowed(req)) return sendText(res, 403, 'Forbidden origin');
@@ -713,6 +732,7 @@ export function createApp({
         if (pathname === '/api/duplicate') return await handleDuplicate(req, res);
         if (pathname === '/api/rename') return await handleRename(req, res);
         if (pathname === '/api/move') return await handleMove(req, res);
+        if (pathname === '/api/shutdown') return handleShutdown(req, res);
         return sendText(res, 405, 'Method not allowed');
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -743,6 +763,7 @@ export function createApp({
           title: title ?? null,
           appVersion: APP_VERSION,
           latestVersion: latestVersion(),
+          shutdown: onShutdown !== null && !readOnly,
         });
 
       if (pathname === '/api/file') {

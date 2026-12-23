@@ -148,6 +148,10 @@ async function main() {
     password: values.password,
     title,
     latestVersion: () => updates?.latest() ?? null,
+    onShutdown: () => {
+      console.log('  Stopped from the browser.');
+      shutdown();
+    },
   });
   let address;
   try {
@@ -179,10 +183,13 @@ async function main() {
     }
   });
 
-  const shutdown = () => {
+  // Open event streams never end on their own, so server.close alone would wait
+  // for the timeout below every time a page is still connected.
+  function shutdown() {
     server.close(() => process.exit(0));
+    server.closeAllConnections?.();
     setTimeout(() => process.exit(0), 1000).unref();
-  };
+  }
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

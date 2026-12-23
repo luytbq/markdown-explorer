@@ -32,6 +32,7 @@
           <span class="pane-title">Explorer</span>
           <div class="pane-actions">
             <button id="sign-out" type="button" hidden title="Sign out" aria-label="Sign out">⏻</button>
+            <button id="shutdown" type="button" hidden title="Stop markdown-explorer" aria-label="Stop markdown-explorer">■</button>
             <button id="theme" type="button" title="Toggle theme" aria-label="Toggle theme">◑</button>
             <button
               id="toggle-left"
@@ -182,7 +183,7 @@
     <div id="offline" role="alertdialog" aria-labelledby="offline-title" hidden>
       <div class="offline-card">
         <h2 id="offline-title">markdown-explorer has stopped</h2>
-        <p>The server behind this page is not running, so what was on screen may no longer match the files.</p>
+        <p id="offline-reason">The server behind this page is not running, so what was on screen may no longer match the files.</p>
         <p>Start it again on the same port and this page reconnects by itself:</p>
         <pre id="offline-command"></pre>
         <p id="offline-dirty" hidden>Your unsaved changes are still in the editor.</p>
