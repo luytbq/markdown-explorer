@@ -245,3 +245,64 @@ test('a fence says its code starts below the backticks, an indented block does n
   assert.match(html, /<pre data-line="4" data-line-end="5"><code/);
   assert.match(html, /<pre class="mermaid" data-line="6" data-line-end="9">/);
 });
+
+const RAW_TEXT_TAGS = ['title', 'textarea', 'style', 'script', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext'];
+
+// The browser reads everything after one of these as its text, up to its own end
+// tag; left open, it takes the rest of the document off the page. The string
+// still holds the paragraph after it either way, so what is asserted is that no
+// open tag is left for the browser to read.
+for (const tag of RAW_TEXT_TAGS) {
+  test(`a <${tag}> in prose is shown as written and swallows nothing`, () => {
+    const inline = renderMarkdown(`Run it with --opt <${tag}> if supported.\n\nThe paragraph after.\n`, 'a.md').html;
+    assert.match(inline, new RegExp(`--opt &lt;${tag}&gt; if supported`));
+    assert.doesNotMatch(inline, new RegExp(`<${tag}`, 'i'));
+    assert.match(inline, /<p data-line="2" data-line-end="3">The paragraph after\.<\/p>/);
+
+    const block = renderMarkdown(`<${tag}>\nfirst line\n\nThe paragraph after.\n`, 'a.md').html;
+    assert.match(block, new RegExp(`&lt;${tag}&gt;`));
+    assert.doesNotMatch(block, new RegExp(`<${tag}`, 'i'));
+    assert.match(block, /<p data-line="3" data-line-end="4">The paragraph after\.<\/p>/);
+  });
+}
+
+test('a raw-text tag inside an html block is escaped only when the block leaves it open', () => {
+  const { html } = renderMarkdown('<div>\n<title> x\n<style>p{}</style>\n</div>\n\nAfter.\n', 'a.md');
+  assert.match(html, /<div>\n&lt;title&gt; x\n<style>p\{\}<\/style>\n<\/div>/);
+  assert.match(html, /<p data-line="5" data-line-end="6">After\.<\/p>/);
+});
+
+test('a closed style or script block still works', () => {
+  const { html } = renderMarkdown('<style>\np { color: red }\n</style>\n\n<script>let a = 1;</script>\n\nAfter.\n', 'a.md');
+  assert.match(html, /<style>\np \{ color: red \}\n<\/style>/);
+  assert.match(html, /<script>let a = 1;<\/script>/);
+});
+
+test('an unclosed comment opener is prose, not a comment over the rest of the file', () => {
+  for (const source of ['<!-- never closed\n\nAfter.\n', 'text <!-- never closed\n\nAfter.\n', '> <!-- quoted\n\nAfter.\n']) {
+    const { html } = renderMarkdown(source, 'a.md');
+    assert.match(html, /&lt;!-- /, source);
+    assert.doesNotMatch(html, /<!-- (never|quoted)/, source);
+    assert.match(html, /<p data-line="2" data-line-end="3">After\.<\/p>/, source);
+  }
+});
+
+test('an unclosed comment inside an html block is escaped there', () => {
+  const { html } = renderMarkdown('<div>\n<!-- open\n</div>\n\nAfter.\n', 'a.md');
+  assert.match(html, /<div>\n&lt;!-- open\n<\/div>/);
+});
+
+test('a review comment keeps its raw text, a raw-text tag in it included', () => {
+  const note = '<!-- [markdown-explorer-comment] on "x": use --title <title> -->';
+  const block = renderMarkdown(`${note}\n\nAfter.\n`, 'a.md').html;
+  assert.ok(block.includes(`-->${note}\n`), block);
+  const inline = renderMarkdown(`Text ${note}\n`, 'a.md').html;
+  assert.ok(inline.includes(`Text ${note}`), inline);
+});
+
+test('ordinary inline and block html is untouched', () => {
+  const { html } = renderMarkdown('a<br>b <span class="k">c</span> <img src="https://x/y.png">\n\n<details><summary>s</summary>\n\nbody\n\n</details>\n', 'a.md');
+  assert.match(html, /a<br>b <span class="k">c<\/span> <img src="https:\/\/x\/y\.png">/);
+  assert.match(html, /<details><summary>s<\/summary>/);
+  assert.match(html, /<\/details>/);
+});

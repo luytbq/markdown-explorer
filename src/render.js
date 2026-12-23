@@ -151,6 +151,58 @@ function notePlaces(tokens, lines) {
   return places;
 }
 
+/**
+ * Elements the HTML parser reads as raw text up to their own end tag. One left
+ * open in a document, which `--title <title>` in plain prose does, takes every
+ * byte after it into the element and off the page. plaintext has no end tag at
+ * all.
+ */
+const RAW_TEXT_TAGS = ['title', 'textarea', 'style', 'script', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext'];
+const RAW_TAG_RE = new RegExp(`^</?(${RAW_TEXT_TAGS.join('|')})(?=[\\s/>])[^>]*>$`, 'i');
+// A closed comment is matched only to be stepped over: a review comment's text
+// is read from the comment node, so escaping inside one would show the reader
+// entities. An unclosed one would hide the rest of the page, like a raw-text tag.
+const RAW_SCAN_RE = new RegExp(`<!--[\\s\\S]*?-->|(<!--)|<(${RAW_TEXT_TAGS.join('|')})(?=[\\s/>])[^>]*>`, 'gi');
+
+/**
+ * Escape every raw-text open tag, and every comment opener, in an html block
+ * that the block itself does not close. A closed one (a <style> with its </style>) is left to work, and
+ * the scan jumps past its contents, which are not markup.
+ */
+function defuseRawText(html, escape) {
+  let out = '';
+  let last = 0;
+  RAW_SCAN_RE.lastIndex = 0;
+  for (let m; (m = RAW_SCAN_RE.exec(html)); ) {
+    if (!m[1] && !m[2]) continue;
+    const tag = m[2]?.toLowerCase();
+    const after = RAW_SCAN_RE.lastIndex;
+    const close = !tag || tag === 'plaintext' ? null : new RegExp(`</${tag}[\\s/>]`, 'i').exec(html.slice(after));
+    if (close) {
+      RAW_SCAN_RE.lastIndex = after + close.index + close[0].length;
+      continue;
+    }
+    out += html.slice(last, m.index) + escape(m[0]);
+    last = after;
+  }
+  return out + html.slice(last);
+}
+
+/**
+ * The html block kinds that end only on a closing sequence, mirroring
+ * markdown-it's own table. Without the closing sequence markdown-it runs the
+ * block to the end of the file and passes it out raw, and the browser then
+ * takes the rest of the document into a comment or a raw-text element. Such a
+ * line is better read as prose, where the inline rules escape it.
+ */
+const CLOSED_BLOCKS = [
+  [/^<(script|pre|style|textarea)(?=(\s|>|$))/i, /<\/(script|pre|style|textarea)>/i],
+  [/^<!--/, /-->/],
+  [/^<\?/, /\?>/],
+  [/^<![A-Z]/, />/],
+  [/^<!\[CDATA\[/, /\]\]>/],
+];
+
 function createRenderer() {
   const md = new MarkdownIt({
     html: true,
@@ -218,7 +270,29 @@ function createRenderer() {
   // break markup that opens in one block and closes in another. A comment node
   // can sit anywhere, so the lines travel in one just ahead of it.
   md.renderer.rules.html_block = (tokens, idx) =>
-    `<!--mdx-lines ${JSON.stringify(tokens[idx].meta)}-->${tokens[idx].content}`;
+    `<!--mdx-lines ${JSON.stringify(tokens[idx].meta)}-->${defuseRawText(tokens[idx].content, md.utils.escapeHtml)}`;
+
+  // Inline html is one tag per token, so whether a raw-text tag is closed later
+  // in the paragraph cannot be seen from here; it is always shown as written.
+  md.renderer.rules.html_inline = (tokens, idx) => {
+    const { content } = tokens[idx];
+    return RAW_TAG_RE.test(content) ? md.utils.escapeHtml(content) : content;
+  };
+
+  // ruler.at resets the rule's alt chains unless they are passed again, and
+  // html_block has to keep interrupting paragraphs, references and blockquotes.
+  const { fn: htmlBlock, alt } = md.block.ruler.__rules__.find((r) => r.name === 'html_block');
+  md.block.ruler.at(
+    'html_block',
+    (state, startLine, endLine, silent) => {
+      const start = state.bMarks[startLine] + state.tShift[startLine];
+      const line = state.src.slice(start, state.eMarks[startLine]);
+      const kind = CLOSED_BLOCKS.find(([open]) => open.test(line));
+      if (kind && !kind[1].test(state.src.slice(start, state.eMarks[endLine - 1]))) return false;
+      return htmlBlock(state, startLine, endLine, silent);
+    },
+    { alt: [...alt] },
+  );
 
   // markdown-it returns a highlighter's <pre> as it is and drops the token's
   // attributes, so a fence has to put its source lines on by hand.

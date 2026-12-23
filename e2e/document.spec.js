@@ -246,3 +246,21 @@ test('the url round-trips through a fresh tab and through history', async ({ pag
   await page.goBack();
   await expect(page.locator('#doc h1')).toHaveText('Application Design');
 });
+
+test('a placeholder that spells a raw-text tag does not hide the rest of the page', async ({ page }) => {
+  await fs.writeFile(
+    path.join(root, 'placeholder.md'),
+    '# Placeholder\n\n' +
+      '5. Chạy mdv <thư mục phiên> --no-open, kèm --title <title> nếu mdv hỗ trợ.\n\n' +
+      '| a | b |\n|---|---|\n| 1 | 2 |\n\n' +
+      'The last paragraph of the file.\n',
+  );
+  try {
+    await page.goto(`${base}/?path=placeholder.md`);
+    await expect(page.locator('#doc li')).toHaveText(/kèm --title <title> nếu mdv hỗ trợ\./);
+    await expect(page.locator('#doc table')).toBeVisible();
+    await expect(page.locator('#doc p', { hasText: 'The last paragraph of the file.' })).toBeVisible();
+  } finally {
+    await fs.rm(path.join(root, 'placeholder.md'), { force: true });
+  }
+});
