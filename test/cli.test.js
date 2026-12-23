@@ -128,6 +128,12 @@ test('a password shorter than 12 characters is warned about, one of 12 is not', 
   assert.equal(long.stderr, '');
 });
 
+test('an empty --title is refused before anything starts', async () => {
+  const { code, stderr } = await run(['--no-open', '--port', '0', '--title', '  ']);
+  assert.equal(code, 2);
+  assert.match(stderr, /--title must not be empty/);
+});
+
 // A mount point that cannot be routed to must fail at the command line, not as a
 // 404 the reader has no way to explain.
 test('a bad prefix is rejected before anything starts', async () => {

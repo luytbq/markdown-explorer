@@ -150,6 +150,7 @@ export function createApp({
   readOnly = false,
   prefix = '',
   password = null,
+  title = null,
   latestVersion = () => null,
 }) {
   const watcher = new Watcher();
@@ -736,6 +737,7 @@ export function createApp({
       if (pathname === '/api/config') return sendJson(res, 200, {
           readOnly,
           auth: auth !== null,
+          title: title ?? null,
           appVersion: APP_VERSION,
           latestVersion: latestVersion(),
         });

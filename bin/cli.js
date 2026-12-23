@@ -22,6 +22,7 @@ const USAGE = `
     --serve-all       serve every file under the root, not only images
     --read-only       browse only; disable saving from the editor
     --password <p>    require this password to sign in
+    --title <t>       name shown in the browser tab (default markdown-explorer)
     --no-open         do not launch a browser
     -v, --version     print the version
     -h, --help        show this
@@ -65,6 +66,7 @@ async function main() {
         'serve-all': { type: 'boolean', default: false },
         'read-only': { type: 'boolean', default: false },
         password: { type: 'string' },
+        title: { type: 'string' },
         // parseArgs has no --no-<flag> support, so the negation is its own option.
         'no-open': { type: 'boolean', default: false },
         version: { type: 'boolean', short: 'v', default: false },
@@ -116,6 +118,12 @@ async function main() {
     );
   }
 
+  const title = values.title?.trim();
+  if (title === '') {
+    console.error('--title must not be empty');
+    process.exit(2);
+  }
+
   const host = values.host ?? '127.0.0.1';
   if (host !== '127.0.0.1' && host !== 'localhost') {
     console.error(`Warning: binding ${host} exposes the contents of this directory to your network.`);
@@ -138,6 +146,7 @@ async function main() {
     readOnly: values['read-only'],
     prefix,
     password: values.password,
+    title,
     latestVersion: () => updates?.latest() ?? null,
   });
   let address;

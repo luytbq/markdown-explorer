@@ -64,6 +64,8 @@ const state = {
 
   mode: 'view', // 'view' | 'edit'
   readOnly: false,
+  appTitle: 'markdown-explorer', // --title, once /api/config has answered
+  docTitle: null,
   source: null, // the buffer as last read or written, so dirty is a comparison
   version: null, // content hash of what is on disk, and our optimistic lock
   eol: 'lf',
@@ -2259,7 +2261,8 @@ async function loadFile(
   state.path = rel;
   state.viewStale = false;
   state.viewVersion = data.version;
-  document.title = `${data.title} · markdown-explorer`;
+  state.docTitle = data.title;
+  applyTitle();
   refreshModebar();
 
   docEl.innerHTML = data.html; // 1. content in
@@ -3428,6 +3431,10 @@ function showAppVersion(current, latest) {
   appVersionEl.title = 'Update with: npm i -g markdown-explorer';
 }
 
+function applyTitle() {
+  document.title = state.docTitle ? `${state.appTitle} · ${state.docTitle}` : state.appTitle;
+}
+
 /**
  * --read-only takes the Edit button off the bar rather than letting it 403, and
  * the sign-out button only exists for a server that has a sign-in.
@@ -3439,6 +3446,10 @@ async function loadConfig() {
       const config = await res.json();
       state.readOnly = config.readOnly === true;
       signOutBtn.hidden = config.auth !== true;
+      if (typeof config.title === 'string' && config.title) {
+        state.appTitle = config.title;
+        applyTitle();
+      }
       if (typeof config.appVersion === 'string') showAppVersion(config.appVersion, config.latestVersion);
     }
   } catch {

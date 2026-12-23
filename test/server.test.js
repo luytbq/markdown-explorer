@@ -403,3 +403,17 @@ test('/api/config asks latestVersion on every request rather than once at startu
   latest = '9.9.9';
   assert.equal((await (await fetch(`${base}/api/config`)).json()).latestVersion, '9.9.9');
 });
+
+test('/api/config carries --title, and null without it', async (t) => {
+  const root = await fixture();
+  const titled = await start(root, { title: 'Team docs' });
+  const plain = await start(root);
+  t.after(async () => {
+    await titled.stop();
+    await plain.stop();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  assert.equal((await (await fetch(`${titled.base}/api/config`)).json()).title, 'Team docs');
+  assert.equal((await (await fetch(`${plain.base}/api/config`)).json()).title, null);
+});

@@ -16,11 +16,23 @@ test.afterAll(() => stop());
 
 test('opens README by default, with a frontmatter title and unicode anchors', async ({ page }) => {
   await page.goto(base);
-  await expect(page).toHaveTitle(/^Fixture ·/);
+  await expect(page).toHaveTitle(/· Fixture$/);
   await expect(page.locator('#doc h2#naïve-approach')).toBeVisible();
   // Duplicate heading text still yields distinct ids.
   await expect(page.locator('#doc h2#setup')).toHaveCount(1);
   await expect(page.locator('#doc h2#setup-1')).toHaveCount(1);
+});
+
+test('--title replaces the app name in the tab, ahead of the document title', async ({ page }) => {
+  const titled = await launch({ title: 'Team docs' });
+  try {
+    await page.goto(titled.base);
+    await expect(page).toHaveTitle('Team docs · Fixture');
+    await page.goto(`${titled.base}/?path=docs/guide.md`);
+    await expect(page).toHaveTitle('Team docs · Guide');
+  } finally {
+    await titled.stop();
+  }
 });
 
 test('mermaid renders to svg, and only for documents that use it', async ({ page }) => {

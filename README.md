@@ -76,6 +76,7 @@ mdv [directory] [options]
   --serve-all       serve every file under the root, not only images
   --read-only       browse only; disable saving from the editor
   --password <p>    require this password to sign in
+  --title <t>       name shown in the browser tab (default markdown-explorer)
   --no-open         do not launch a browser
   -v, --version     print the version
   -h, --help        show this
