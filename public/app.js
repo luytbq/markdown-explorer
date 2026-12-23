@@ -882,7 +882,8 @@ async function loadTree() {
   try {
     res = await fetch(api('api/tree'), { headers });
   } catch {
-    return; // server restarting; the next poll will pick it up
+    checkServer();
+    return;
   }
   if (res.status === 401) return sessionEnded();
   if (res.status === 304 || !res.ok) return;
@@ -3357,8 +3358,10 @@ function connectEvents(rel) {
   };
 
   events.onerror = () => {
+    if (state.events !== events) return;
     state.eventsBroken = true;
     document.documentElement.dataset.live = 'off';
+    checkServer();
   };
 
   // EventSource reconnects on its own. Whatever changed while we were away is
@@ -3393,6 +3396,94 @@ async function resyncEditor() {
     data ? { type: 'file-changed', version: data.version } : { type: 'file-deleted', version: null },
   );
 }
+
+// Server reachability ----------------------------------------------------
+
+const PROBE_MS = 2000;
+
+const offlineEl = document.getElementById('offline');
+const offlineDirtyEl = document.getElementById('offline-dirty');
+const offlineKeepBtn = document.getElementById('offline-keep');
+let probeTimer = null;
+let offline = false;
+
+/** Shell-quoted only when it has to be, so the common case reads as typed. */
+const shellArg = (text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`);
+
+function offlineCommand() {
+  const args = ['mdv'];
+  if (state.root) args.push(shellArg(state.root));
+  args.push('--port', location.port || (location.protocol === 'https:' ? '443' : '80'));
+  const mount = new URL(BASE).pathname.replace(/\/$/, '');
+  if (mount) args.push('--prefix', mount);
+  return args.join(' ');
+}
+
+/**
+ * The tree poll and the event stream both notice a dead server, but the page
+ * would otherwise go on showing the last document as if it were current. The
+ * overlay covers it without touching the DOM underneath, so an unsaved buffer
+ * survives and can be saved once the server is back.
+ */
+function serverLost() {
+  if (offline) return;
+  offline = true;
+  // The browser's own EventSource retry would race the probe; the probe reopens it.
+  state.events?.close();
+  state.eventsBroken = true;
+  document.documentElement.dataset.live = 'off';
+
+  document.getElementById('offline-command').textContent = offlineCommand();
+  const dirty = isDirty();
+  offlineDirtyEl.hidden = !dirty;
+  offlineKeepBtn.hidden = !dirty;
+  offlineEl.hidden = false;
+  probeTimer = setInterval(probeServer, PROBE_MS);
+}
+
+offlineKeepBtn.addEventListener('click', () => {
+  offlineEl.hidden = true;
+  showBanner('markdown-explorer has stopped. Start it again to save your changes.');
+});
+
+/** Any answer at all means the server is up; a 401 is loadTree's to handle. */
+async function probeServer() {
+  try {
+    await fetch(api('api/config'), { cache: 'no-store' });
+  } catch {
+    return;
+  }
+  if (!offline) return;
+  offline = false;
+  clearInterval(probeTimer);
+  offlineEl.hidden = true;
+  if (!offlineKeepBtn.hidden) hideBanner();
+
+  state.etag = null; // a restarted server may hold a different tree under the same etag
+  loadTree();
+  // onopen sees eventsBroken and resyncs the document or the editor.
+  if (state.path) connectEvents(state.path);
+}
+
+/** One failure may be a blip; a probe that also fails is a server that is gone. */
+async function checkServer() {
+  if (offline || unloading) return;
+  try {
+    await fetch(api('api/config'), { cache: 'no-store' });
+  } catch {
+    if (!unloading) serverLost();
+  }
+}
+
+// Leaving the page aborts its fetches and its stream, which reads exactly like a
+// dead server and would flash the overlay on every reload.
+let unloading = false;
+addEventListener('pagehide', () => {
+  unloading = true;
+});
+addEventListener('pageshow', () => {
+  unloading = false;
+});
 
 // Tree freshness ----------------------------------------------------------
 

@@ -1374,6 +1374,60 @@ body > #lightbox > svg {
   border-radius: 8px;
 }
 
+/* Scoped body > like the lightbox: "# Offline" renders <h1 id="offline">. */
+body > #offline {
+  position: fixed;
+  inset: 0;
+  z-index: 30; /* above the lightbox and the ctx-menu */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--bg);
+}
+
+body > #offline[hidden] {
+  display: none;
+}
+
+body > #offline .offline-card {
+  max-width: 34rem;
+  color: var(--fg);
+}
+
+body > #offline h2 {
+  margin: 0 0 12px;
+  font-size: 20px;
+}
+
+body > #offline p {
+  margin: 0 0 10px;
+  color: var(--fg-muted);
+}
+
+body > #offline pre {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  background: var(--bg-code);
+  border-radius: 6px;
+  user-select: all;
+}
+
+body > #offline button {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+  padding: 4px 12px;
+}
+
+body > #offline button:hover {
+  background: var(--hover);
+}
+
 /* States --------------------------------------------------------------- */
 
 .notice {

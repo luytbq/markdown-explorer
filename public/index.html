@@ -175,6 +175,21 @@
     -->
     <div id="drawer-scrim"></div>
 
+    <!--
+      Covers the whole app while the server is unreachable, so nothing on screen
+      passes for current. A direct child of body for the same reason as the scrim.
+    -->
+    <div id="offline" role="alertdialog" aria-labelledby="offline-title" hidden>
+      <div class="offline-card">
+        <h2 id="offline-title">markdown-explorer has stopped</h2>
+        <p>The server behind this page is not running, so what was on screen may no longer match the files.</p>
+        <p>Start it again on the same port and this page reconnects by itself:</p>
+        <pre id="offline-command"></pre>
+        <p id="offline-dirty" hidden>Your unsaved changes are still in the editor.</p>
+        <button id="offline-keep" type="button" hidden>Keep editing</button>
+      </div>
+    </div>
+
     <script type="module" src="static/app.js"></script>
   </body>
 </html>
