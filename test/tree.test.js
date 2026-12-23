@@ -159,3 +159,49 @@ test('the etag is stable for an unchanged tree and moves when it changes', async
   const changed = await getTree(root);
   assert.notEqual(changed.etag, first.etag);
 });
+
+const COMMENT = '<!-- [markdown-explorer-comment] on "x": tighten this -->';
+
+test('countComments counts comment lines and skips examples inside a fence', async () => {
+  const { countComments } = await import('../src/tree.js');
+  const text = [
+    '# Doc',
+    '',
+    'Para.',
+    COMMENT,
+    '',
+    '- item',
+    `  ${COMMENT}`,
+    '',
+    '````md',
+    COMMENT,
+    '```',
+    COMMENT,
+    '````',
+    '',
+    `Prose mentioning ${COMMENT} mid-line.`,
+    '<!-- an ordinary comment -->',
+  ].join('\r\n');
+  assert.equal(countComments(text), 2);
+  assert.equal(countComments('# nothing here\n'), 0);
+});
+
+test('a file holding comments carries its count, and a change on disk updates it', async (t) => {
+  const root = await fixture({
+    'docs/review.md': `# R\n\nA.\n${COMMENT}\n\nB.\n${COMMENT}\n`,
+    'docs/plain.md': '# P\n',
+  });
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+
+  const file = (tree, name) => tree.children[0].children.find((n) => n.name === name);
+
+  let tree = await buildTree(root);
+  assert.equal(file(tree, 'review.md').comments, 2);
+  assert.equal('comments' in file(tree, 'plain.md'), false);
+
+  await fs.writeFile(path.join(root, 'docs/review.md'), `# R\n\nA.\n\nB.\n${COMMENT}\n`);
+  await fs.writeFile(path.join(root, 'docs/plain.md'), `# P\n\n${COMMENT}\n`);
+  tree = await buildTree(root);
+  assert.equal(file(tree, 'review.md').comments, 1);
+  assert.equal(file(tree, 'plain.md').comments, 1);
+});

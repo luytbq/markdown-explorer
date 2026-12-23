@@ -38,8 +38,11 @@ function send(res, payload) {
 export class Watcher {
   #dirs = new Map(); // absolute dir -> { watcher, clients:Set, timer }
   #keepalive;
+  #onChange;
 
-  constructor() {
+  /** @param {{ onChange?: () => void }} options  called before a change is reported */
+  constructor({ onChange = () => {} } = {}) {
+    this.#onChange = onChange;
     this.#keepalive = setInterval(() => {
       for (const entry of this.#dirs.values()) {
         for (const client of entry.clients) client.res.write(': keepalive\n\n');
@@ -100,6 +103,7 @@ export class Watcher {
       const next = await snapshot(client.absPath);
       if (next === client.snap) continue; // the directory changed, but not this file
       client.snap = next;
+      this.#onChange();
 
       // Detection stays a stat, which is cheap and fires constantly. The hash is
       // only paid for once the stat has already said something really changed.

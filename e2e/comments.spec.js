@@ -398,3 +398,46 @@ test('a mouse selection raises no button', async ({ page }) => {
   await page.waitForTimeout(100);
   await expect(page.locator('body > #comment-button')).toBeHidden();
 });
+
+test('the explorer marks a file once it holds a comment, and unmarks it when resolved', async ({ page }) => {
+  const row = page.locator('#tree a.file[data-path="review.md"]');
+  await open(page);
+  await expect(row).not.toHaveAttribute('data-comments'); // the fenced example is not a comment
+
+  await comment(page, 'weak claim', 'cite a source');
+  await expect(row).toHaveAttribute('data-comments', '1');
+
+  // An agent resolving it on disk reaches the explorer through the open file's stream.
+  await saveOnDisk(root, 'review.md', DOC);
+  await expect(row).not.toHaveAttribute('data-comments');
+});
+
+test('a closed directory hints at the comments inside it, an open one leaves that to its files', async ({ page }) => {
+  await fs.mkdir(path.join(root, 'drafts'), { recursive: true });
+  await saveOnDisk(root, 'drafts/plan.md', '# Plan\n\nStep.\n<!-- [markdown-explorer-comment] on "Step": which? -->\n');
+  try {
+    await open(page);
+    const summary = page.locator('#tree details[data-path="drafts"] > summary');
+    const ring = () => summary.evaluate((el) => getComputedStyle(el, '::after').content);
+
+    // The server may still hold the previous test's tree for its cached second,
+    // from before drafts/ existed; focus runs loadTree again until it lets go.
+    const plan = page.locator('#tree a.file[data-path="drafts/plan.md"]');
+    await expect(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(plan).toHaveAttribute('data-comments', '1', { timeout: 300 });
+    }).toPass();
+    await expect(summary).toHaveClass(/has-comments/);
+
+    // A directory that appeared after the expanded set was saved arrives closed.
+    const details = page.locator('#tree details[data-path="drafts"]');
+    await expect(details).not.toHaveAttribute('open');
+    expect(await ring()).not.toBe('none');
+
+    await summary.click();
+    await expect(details).toHaveAttribute('open');
+    expect(await ring()).toBe('none'); // open: the file's own dot is on screen
+  } finally {
+    await fs.rm(path.join(root, 'drafts'), { recursive: true, force: true });
+  }
+});

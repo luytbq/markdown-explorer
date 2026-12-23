@@ -778,6 +778,9 @@ function loadExpanded(tree) {
   return new Set(tree.children.filter((n) => n.type === 'dir').map((n) => n.path));
 }
 
+const holdsComments = (node) =>
+  node.type === 'file' ? Boolean(node.comments) : node.children.some(holdsComments);
+
 function treeNode(node, depth, filtering) {
   if (node.type === 'file') {
     const link = document.createElement('a');
@@ -787,6 +790,10 @@ function treeNode(node, depth, filtering) {
     link.draggable = true; // dragged onto a directory to move it there
     link.style.setProperty('--depth', depth);
     link.append(labelFor(node));
+    if (node.comments) {
+      link.dataset.comments = node.comments;
+      link.title = `${node.path} · ${node.comments} comment${node.comments === 1 ? '' : 's'}`;
+    }
     return link;
   }
 
@@ -797,6 +804,8 @@ function treeNode(node, depth, filtering) {
   const summary = document.createElement('summary');
   summary.style.setProperty('--depth', depth);
   summary.append(labelFor(node)); // the letters of its best child's match that fall in this name
+  // Shown only while the directory is closed (style.css): open, its files say it.
+  if (holdsComments(node)) summary.classList.add('has-comments');
   details.append(summary);
 
   for (const child of node.children) details.append(treeNode(child, depth + 1, filtering));
@@ -2629,6 +2638,7 @@ async function save(version = state.version) {
   refreshModebar();
   hideBanner();
   flashSaved();
+  loadTree(); // the buffer may have added or resolved a comment
 }
 
 /**
@@ -3082,6 +3092,7 @@ async function writeComment(rel, change) {
     else error = /^\d+$/.test(err.message) ? `Could not read ${rel} (${err.message}).` : 'Lost the server.';
   }
   state.commentWrite = null;
+  if (error === null) loadTree(); // the explorer marks files that hold comments
 
   if (rel === state.path && state.mode === 'view') {
     // To the pixel, not to the heading: the reader is in the middle of a page and
@@ -3339,8 +3350,10 @@ function connectEvents(rel) {
     }
     if (message.type === 'file-changed' && message.version === state.viewVersion) return;
 
-    if (message.type === 'file-changed') reloadCurrent();
-    else if (message.type === 'file-deleted') showNotice(`<p>${escapeHtml(rel)} was deleted.</p>`);
+    if (message.type === 'file-changed') {
+      reloadCurrent();
+      loadTree(); // somebody else may have resolved its comments, or left one
+    } else if (message.type === 'file-deleted') showNotice(`<p>${escapeHtml(rel)} was deleted.</p>`);
   };
 
   events.onerror = () => {

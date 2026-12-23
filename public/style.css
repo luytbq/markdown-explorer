@@ -675,6 +675,62 @@ body {
 }
 
 /*
+ * A file that holds review comments carries a small amber dot at the end of its
+ * row, the colour its cards use in the document. Under the pointer the dot gives
+ * way to the count. The count is always the pseudo-element's text, transparent at
+ * rest, so the swap is two transitions and no layout change. A closed directory
+ * with such a file somewhere under it shows a hollow ring instead: something is
+ * inside, open to see what.
+ */
+#tree a.file[data-comments],
+#tree details > summary.has-comments {
+  position: relative;
+  padding-right: 28px;
+}
+
+#tree a.file[data-comments]::after {
+  content: attr(data-comments);
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  translate: 0 -50%;
+  min-width: 14px;
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  color: transparent;
+  background: radial-gradient(
+      circle,
+      color-mix(in srgb, var(--comment) 75%, transparent) 0 2.5px,
+      transparent 3px
+    )
+    center / 100% 100% no-repeat;
+  transition:
+    color 0.15s ease,
+    background-size 0.15s ease;
+}
+
+#tree a.file[data-comments]:hover::after {
+  color: var(--comment);
+  background-size: 0 0;
+}
+
+#tree details:not([open]) > summary.has-comments::after {
+  content: '';
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  translate: 0 -50%;
+  width: 4px;
+  height: 4px;
+  border: 1px solid var(--comment);
+  border-radius: 50%;
+  opacity: 0.6;
+}
+
+/*
  * Where a dragged file will land: a directory's summary while it hovers, or the
  * whole tree when the target is the root. A ring rather than a fill, so the row's
  * own hover/active colours still read underneath it.

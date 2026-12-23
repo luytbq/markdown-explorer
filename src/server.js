@@ -153,7 +153,9 @@ export function createApp({
   title = null,
   latestVersion = () => null,
 }) {
-  const watcher = new Watcher();
+  // A change reported to the page makes it refresh the explorer, which marks the
+  // files holding comments; inside the cached second it would get the old answer.
+  const watcher = new Watcher({ onChange: clearTreeCache });
   const mount = normalizePrefix(prefix);
   const auth = password === null || password === undefined ? null : createAuth({ password, mount });
 
@@ -272,6 +274,7 @@ export function createApp({
       throw err;
     }
 
+    clearTreeCache(); // a save can add or resolve a comment, and the explorer marks those
     sendJson(res, 200, { path: relPosix, version: versionOf(Buffer.from(text, 'utf8')) });
   }
 

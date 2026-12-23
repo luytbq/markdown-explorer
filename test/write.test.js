@@ -342,3 +342,24 @@ test('a missing file has no version', async (t) => {
   assert.equal(await fileVersion(path.join(root, 'nope.md')), null);
   assert.match(await fileVersion(path.join(root, 'README.md')), /^[0-9a-f]{64}$/);
 });
+
+test('a save shows in the tree at once, so a comment written is marked in the explorer', async (t) => {
+  const root = await fixture();
+  const { base, port, stop } = await start(root);
+  t.after(async () => {
+    await stop();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  const guide = (tree) => tree.children.find((n) => n.name === 'docs').children[0];
+
+  // The cache only holds what has been asked for, so ask before the write.
+  assert.equal('comments' in guide(await (await fetch(`${base}/api/tree`)).json()), false);
+
+  const { version } = await raw(base, 'docs/guide.md');
+  const source = '# Guide\n<!-- [markdown-explorer-comment] on "Guide": rename -->\n';
+  const res = await save(port, 'docs/guide.md', { source, version, eol: 'lf' });
+  assert.equal(res.status, 200);
+
+  assert.equal(guide(await (await fetch(`${base}/api/tree`)).json()).comments, 1);
+});

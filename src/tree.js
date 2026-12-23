@@ -19,6 +19,12 @@ export const IGNORED_DIRS = new Set([
 const MAX_DEPTH = 12;
 const MAX_FILES = 5000;
 const CACHE_MS = 1000;
+const MAX_COUNT_BYTES = 5 * 1024 * 1024; // same ceiling the server puts on reading a document
+const COUNT_CONCURRENCY = 32;
+
+const COMMENT_PREFIX = '[markdown-explorer-comment]';
+const COMMENT_LINE_RE = /^\s*<!--\s*\[markdown-explorer-comment\]/;
+const FENCE_RE = /^\s*(`{3,}|~{3,})/;
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const byName = (a, b) => collator.compare(a.name, b.name);
@@ -76,13 +82,76 @@ async function walk(root, absDir, relDir, depth, state) {
       }
     } else if (isFile && MARKDOWN_RE.test(entry.name)) {
       state.fileCount++;
-      files.push({ name: entry.name, path: rel, type: 'file' });
+      const node = { name: entry.name, path: rel, type: 'file' };
+      files.push(node);
+      state.pending.push({ node, abs });
     }
   }
 
   dirs.sort(byName);
   files.sort(byName);
   return [...dirs, ...files];
+}
+
+/**
+ * The review comments in a document, by the line format public/comments.js writes:
+ * one alone on its line, the prefix right after the bracket. One inside a code
+ * fence is an example, not a comment, which is also how the page itself sees it.
+ */
+export function countComments(text) {
+  if (!text.includes(COMMENT_PREFIX)) return 0;
+  let fence = null;
+  let count = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const mark = FENCE_RE.exec(line)?.[1];
+    if (mark) {
+      if (fence === null) fence = mark;
+      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = null;
+      continue;
+    }
+    if (fence === null && COMMENT_LINE_RE.test(line)) count++;
+  }
+  return count;
+}
+
+// abs path -> { mtimeMs, size, comments }. A file is read again only once its
+// stat says it changed, so the tree's poll costs a stat per document, not a read.
+let counts = new Map();
+
+async function countFile(abs, next) {
+  let stat;
+  try {
+    stat = await fs.stat(abs);
+  } catch {
+    return 0;
+  }
+  const known = counts.get(abs);
+  if (known && known.mtimeMs === stat.mtimeMs && known.size === stat.size) {
+    next.set(abs, known);
+    return known.comments;
+  }
+  let comments = 0;
+  if (stat.size <= MAX_COUNT_BYTES) {
+    try {
+      comments = countComments(await fs.readFile(abs, 'utf8'));
+    } catch {}
+  }
+  next.set(abs, { mtimeMs: stat.mtimeMs, size: stat.size, comments });
+  return comments;
+}
+
+async function annotateComments(pending) {
+  const next = new Map(); // built afresh so files that went away leave the cache with them
+  let i = 0;
+  const worker = async () => {
+    while (i < pending.length) {
+      const { node, abs } = pending[i++];
+      const comments = await countFile(abs, next);
+      if (comments > 0) node.comments = comments;
+    }
+  };
+  await Promise.all(Array.from({ length: COUNT_CONCURRENCY }, worker));
+  counts = next;
 }
 
 /**
@@ -96,8 +165,10 @@ export async function buildTree(root, { maxDepth = MAX_DEPTH, maxFiles = MAX_FIL
     visited: new Set([root]),
     maxDepth,
     maxFiles,
+    pending: [],
   };
   const children = await walk(root, root, '', 0, state);
+  await annotateComments(state.pending);
   return {
     name: path.basename(root),
     path: '',
