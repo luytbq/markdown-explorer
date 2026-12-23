@@ -27,7 +27,9 @@
     "test": "node --test",
     "test:e2e": "playwright test",
     "vendor:mermaid": "node scripts/vendor-mermaid.mjs",
-    "demo": "node scripts/record-demo.mjs"
+    "demo": "node scripts/record-demo.mjs",
+    "dev:link": "npm link && echo \"mdv now runs $(npm prefix -g)/bin/mdv --> $PWD/bin/cli.js\"",
+    "dev:unlink": "npm uninstall -g markdown-explorer && npm install -g markdown-explorer"
   },
   "keywords": [
     "markdown",

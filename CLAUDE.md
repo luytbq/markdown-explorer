@@ -20,7 +20,8 @@ npx playwright test -g "prunes empty branches"  # one browser test by name
 npx playwright install chromium                 # first time only
 
 node bin/cli.js <dir> --no-open --port 4321     # run it against a directory
-npm link && mdv                                 # install the CLI globally, run in cwd
+npm run dev:link                                # global mdv runs this checkout, anywhere
+npm run dev:unlink                              # back to the version published on npm
 
 npm run vendor:mermaid            # refresh public/vendor/mermaid.min.js to latest
 npm run vendor:mermaid 11.16.0    # or to a pinned version
