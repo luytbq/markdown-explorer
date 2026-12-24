@@ -145,7 +145,7 @@ That `Origin` check is also the thing to know before putting this behind an HTTP
 
 `--password` is not encryption. Over plain http the password and the session cookie cross the network in the clear, so put it behind something that terminates https, which a tunnel does.
 
-Rendered HTML is not sanitised. The server renders files you already own on a machine you already control, and `html: true` is what makes real documents render correctly. Do not point this at a directory of markdown you did not write and then expose it to a network.
+Rendered HTML is not sanitised, because `html: true` is what makes real documents render correctly. Scripts are what a Content-Security-Policy is for: the page runs only its own scripts, by file or by hash, so a `<script>`, an `onerror=` or a `javascript:` link in a document shows up and does nothing. The page also refuses frames and embedded objects, and refuses to be framed. Files under `/files/` come with `Content-Security-Policy: sandbox`, so an svg or, under `--serve-all`, an html file opened on its own runs with no scripts and no access to this server. PDFs are the one exception, since Chrome will not show a sandboxed pdf. Under `--serve-all`, anything that is not an image, a pdf or a `.txt` is sent as a download. Every response carries `X-Content-Type-Options: nosniff`. What a hostile document can still do is plain html and css: it can show remote images, which tells their host the document was opened, and it can lay out content that imitates the interface.
 
 ## Requirements
 

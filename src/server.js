@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -44,6 +45,65 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8',
 };
 const mimeFor = (file) => MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
+
+/**
+ * Rendered markdown keeps its raw html (render.js), so a document can carry
+ * <script>, onerror= or a javascript: link, and the page runs it with every
+ * right the page has: saving, deleting, shutting the server down. The policy
+ * is what stops that, not a sanitiser, so real documents keep rendering.
+ *
+ * script-src lists the page's own inline scripts by hash, computed from the
+ * bytes on disk, so editing one cannot leave the policy stale. login.html
+ * cannot move its scripts into /static: it is served in place of every page
+ * to a reader without a session, and /static sits behind the sign-in.
+ *
+ * frame-src and object-src are 'none' so a document cannot pull an svg or a
+ * page from /files into a frame, where its scripts would run on this origin.
+ * frame-ancestors 'none' keeps another site from framing the app and steering
+ * the reader's clicks.
+ */
+function pageCsp(file) {
+  const html = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8');
+  const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+    ([, body]) => `'sha256-${crypto.createHash('sha256').update(body, 'utf8').digest('base64')}'`,
+  );
+  return [
+    "default-src 'self'",
+    `script-src 'self' ${hashes.join(' ')}`.trim(),
+    // mermaid writes <style> into every diagram it draws.
+    "style-src 'self' 'unsafe-inline'",
+    // Documents link remote images; refusing them would break real documents.
+    "img-src 'self' data: http: https:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
+
+const PAGE_CSP = { 'index.html': pageCsp('index.html'), 'login.html': pageCsp('login.html') };
+
+/** Served under /files, these render inline; anything else is a download. */
+const INLINE_EXT = new Set([...IMAGE_EXT, '.pdf', '.txt']);
+
+/**
+ * Headers for a file out of the served directory. Opened on its own, an svg or
+ * an html page would run its scripts on this origin and reach every endpoint,
+ * so it gets a sandbox: an opaque origin with no scripts. PDF is the exception,
+ * because Chrome refuses to show a pdf under a sandbox, and the viewer runs a
+ * pdf's scripts apart from the page anyway.
+ */
+function assetHeaders(file) {
+  const ext = path.extname(file).toLowerCase();
+  const headers = ext === '.pdf' ? {} : { 'Content-Security-Policy': 'sandbox' };
+  if (!INLINE_EXT.has(ext)) {
+    headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`;
+  }
+  return headers;
+}
 
 const sendJson = (res, code, body) => {
   const payload = typeof body === 'string' ? body : JSON.stringify(body);
@@ -126,7 +186,7 @@ async function readBody(req, limit) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function serveStatic(res, absFile, status = 200) {
+async function serveStatic(res, absFile, status = 200, headers = {}) {
   let stat;
   try {
     stat = await fsp.stat(absFile);
@@ -139,6 +199,7 @@ async function serveStatic(res, absFile, status = 200) {
     'Content-Type': mimeFor(absFile),
     'Content-Length': stat.size,
     'Cache-Control': 'no-cache',
+    ...headers,
   });
   fs.createReadStream(absFile).pipe(res);
 }
@@ -596,7 +657,7 @@ export function createApp({
     if (!serveAll && !IMAGE_EXT.has(path.extname(relPosix).toLowerCase())) {
       return sendText(res, 403, 'Only images are served. Restart with --serve-all to allow every file.');
     }
-    await serveStatic(res, abs);
+    await serveStatic(res, abs, 200, assetHeaders(abs));
   }
 
   async function handleEvents(req, res, relPosix) {
@@ -657,6 +718,9 @@ export function createApp({
   }
 
   const server = http.createServer(async (req, res) => {
+    // Without it a browser may sniff a file from --serve-all into a script or a
+    // page, whatever Content-Type said.
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     try {
       if (!hostAllowed(req.headers.host, allowHosts)) {
         return sendText(res, 403, 'Forbidden host');
@@ -697,7 +761,9 @@ export function createApp({
           // In place of the page asked for, not a redirect to another url, so the
           // ?path= and anchor the reader arrived with are still there once the
           // sign-in reloads it.
-          return await serveStatic(res, path.join(PUBLIC_DIR, 'login.html'), 401);
+          return await serveStatic(res, path.join(PUBLIC_DIR, 'login.html'), 401, {
+            'Content-Security-Policy': PAGE_CSP['login.html'],
+          });
         }
         return sendText(res, 401, 'Sign in required');
       }
@@ -740,7 +806,9 @@ export function createApp({
       }
 
       if (pathname === '/' || pathname === '/index.html') {
-        return await serveStatic(res, path.join(PUBLIC_DIR, 'index.html'));
+        return await serveStatic(res, path.join(PUBLIC_DIR, 'index.html'), 200, {
+          'Content-Security-Policy': PAGE_CSP['index.html'],
+        });
       }
 
       if (pathname.startsWith('/static/')) {

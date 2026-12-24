@@ -81,7 +81,11 @@ node:util parseArgs has no --no-<flag> support. --no-open is declared as its own
 
 ### Security defaults
 
-The server binds loopback and rejects any Host header that is not a loopback name, which is what actually stops DNS rebinding from a page the user visits. /files serves images only. Both open up behind --serve-all and --allow-host. Rendered HTML is deliberately not sanitised; the threat model is documented in README.md.
+The server binds loopback and rejects any Host header that is not a loopback name, which is what actually stops DNS rebinding from a page the user visits. /files serves images only. Both open up behind --serve-all and --allow-host. Rendered HTML is deliberately not sanitised: the Content-Security-Policy on index.html and login.html (pageCsp in server.js) is what keeps a document's scripts from running, and /files responses carry a sandbox policy (assetHeaders). The threat model is documented in README.md.
+
+### An inline script on a page needs no policy change, a new kind of script does
+
+pageCsp hashes every bare script tag in index.html and login.html from the bytes on disk when the module loads, so editing one keeps working. A script tag with attributes is not hashed, an inline event handler never runs, and anything that would need 'unsafe-inline' or 'unsafe-eval' in script-src reopens the hole the policy closes. test/headers.test.js pins the hashes and the absence of both keywords; e2e/csp.spec.js pins that a document's scripts stay dead and that mermaid still draws, since mermaid is the dependency most likely to need eval one day.
 
 --password gates every route behind a session, sign-in excepted, and changes neither the Host check nor the Origin lock: a tunnel still needs --allow-host, and an https one still cannot save.
 
@@ -97,4 +101,4 @@ When you add a test for a fix, remove the fix and confirm the test goes red. Thr
 
 The corollary: when a browser test is flaky, find the race before relaxing the assertion. e2e/helpers.js has a spySettled helper for exactly one such race, where a reload can beat scrollspy's next animation frame.
 
-The browser specs are split by feature (explorer, document, scroll-memory, drawers, editor, copy, comments, fs-ops, pins, prefix, mobile), each launching its own server against its own temp root via launch() in e2e/helpers.js. That file is a module, not a spec, and it lives in e2e/ so node's test discovery never sees it. The isolation is the point: a top-level test.afterEach applies to every test in its file, so cleanup hooks stay scoped to the feature whose files they delete, and the calibrated README fixture (see the comment above it in helpers.js) is shared by reference instead of by copy.
+The browser specs are split by feature (explorer, document, scroll-memory, drawers, editor, copy, comments, fs-ops, pins, prefix, mobile, csp), each launching its own server against its own temp root via launch() in e2e/helpers.js. That file is a module, not a spec, and it lives in e2e/ so node's test discovery never sees it. The isolation is the point: a top-level test.afterEach applies to every test in its file, so cleanup hooks stay scoped to the feature whose files they delete, and the calibrated README fixture (see the comment above it in helpers.js) is shared by reference instead of by copy.
