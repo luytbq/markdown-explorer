@@ -116,24 +116,24 @@ flowchart LR
 6. Nhiều tab hơn bề ngang: thanh tab cuộn ngang, có mũi tên hai đầu.
 7. Thứ tự tab: theo order trong manifest, rồi theo name của plugin, rồi theo id của view.
 8. Dấu mức trạng thái giống dock của Claude Code: ổn là dấu tích mờ, cần chú ý là tam giác vàng, nguy cấp là dấu nhân đỏ, không đặt thì không có dấu.
-9. Khung tài liệu và khung editor được thêm khoảng đệm đáy bằng chiều cao dock, đo bằng ResizeObserver, để dòng cuối không bị che.
+9. Khoảng đệm đáy của khung tài liệu và khung editor là giá trị lớn hơn giữa khoảng đệm sẵn có (60vh, trên mobile 40vh) và chiều cao dock cộng 32px (trên mobile 24px). Chiều cao dock đo bằng ResizeObserver. Lấy giá trị lớn hơn chứ không cộng dồn, vì khoảng đệm sẵn có là thứ cho phép cuộn dòng cuối lên đầu khung, còn cộng dồn thì chiều cao cuộn đổi mỗi lần kéo dock và làm sai phép khôi phục vị trí cuộn.
 10. Khung tài liệu (#doc) có contain: paint, nên phần tử fixed trong markdown không thoát ra ngoài khung và không phủ được dock. Phần này đã có trong mã (mục 13).
 
 ### Thứ tự chồng lớp
 
-Giá trị z-index hiện có trong style.css: thanh đầu pane 1, lớp nền drawer 8, drawer 9, khung soạn comment, nút comment và menu chuột phải 10, lightbox 20, màn hình offline 30. Dock đặt ở 7: dưới lớp nền drawer, nên drawer mobile mở ra nằm trên dock; dưới khung soạn comment, vì khung này gắn với vùng chọn người đọc vừa bôi. Banner nằm trong luồng của khung giữa, không chồng lên dock.
+Giá trị z-index hiện có trong style.css: thanh đầu pane 1, lớp nền drawer 8, drawer 9, khung soạn comment, nút comment và menu chuột phải 10, lightbox 20, màn hình offline 30. Dock đặt ở 7: dưới lớp nền drawer, nên drawer mobile mở ra nằm trên dock; dưới khung soạn comment, vì khung này gắn với vùng chọn người đọc vừa bôi. Toast đặt ở 25, ở góc phải, đáy cách mép trên của dock 16px, vì toast là kênh báo kết quả duy nhất của một lần gửi và không được nằm sau panel dock đang mở. Nút comment trên màn hình cảm ứng cũng được đẩy lên trên dock. Banner nằm trong luồng của khung giữa, không chồng lên dock.
 
 ### Bàn phím và trợ năng
 
 1. Phím \` (backtick) khi focus không ở ô nhập: dock thu gọn thì mở và đưa focus vào panel; dock đang mở thì thu gọn. Các phím mdv đang dùng là [, ], /, e, c, Ctrl+K, Ctrl+S, Esc; \` chưa được dùng.
-2. Các handler bàn phím của mdv (phím tắt một chữ, Esc thoát chế độ Edit, Ctrl+S) phải bỏ qua mọi sự kiện phát ra từ bên trong một view. Ở mức window, shadow DOM đổi event.target thành phần tử host, nên phép loại ô nhập hiện tại dựa trên event.target không còn đúng: gõ e trong ô prompt sẽ mở editor. mdv dùng event.composedPath() và bỏ qua sự kiện có đường đi qua phần tử chứa view. Đây là thay đổi bắt buộc của bản 1.
+2. Các handler bàn phím của mdv (phím tắt một chữ, Esc thoát chế độ Edit, Ctrl+S, Ctrl+K) phải bỏ qua mọi sự kiện phát ra từ bên trong một view. Ở mức window, shadow DOM đổi event.target thành phần tử host, nên phép loại ô nhập hiện tại dựa trên event.target không còn đúng: gõ e trong ô prompt sẽ mở editor. mdv dùng event.composedPath() và bỏ qua sự kiện có đường đi qua phần tử chứa view. Riêng Ctrl+S phát từ view vẫn bị chặn hành vi mặc định, chỉ không lưu, để trình duyệt không mở hộp lưu trang.
 3. Esc khi focus ở thanh tab hoặc ở panel mà view không tự xử lý: trả focus về tài liệu.
 4. Thanh tab có role tablist, mỗi tab role tab với aria-selected, panel role tabpanel gắn aria-labelledby. Mũi tên trái phải đổi tab khi focus đang ở thanh tab.
 5. Phần summary của nhãn nằm trong vùng aria-live polite; phần detail (ví dụ thời gian đã chạy) nằm ngoài vùng đó. Trình đọc màn hình chỉ báo khi trạng thái thật sự đổi, không báo mỗi giây.
 
 ### Màn hình nhỏ
 
-1. Từ 760px trở xuống (điểm gãy mobile hiện có của mdv), dock thành tấm đáy rộng hết màn hình. Thanh tab thu gọn cao 40px; mở ra tối đa 70% chiều cao.
+1. Từ 760px trở xuống (điểm gãy mobile hiện có của mdv), dock thành tấm đáy rộng hết màn hình. Thanh tab thu gọn cao 40px; mở ra tối đa 70% chiều cao. Phần đáy của dock có thêm khoảng đệm bằng vùng an toàn của màn hình, để thanh tab không nằm dưới vạch home của iPhone.
 2. Drawer trái và phải khi mở nằm trên dock (z-index ở trên).
 
 ### Các tình huống khác
@@ -189,8 +189,12 @@ mdv <thư mục tài liệu> --plugin <thư mục plugin> [--plugin-opt <name>.<
 | client | không | Module ES của nửa trang, tương đối với thư mục plugin |
 | exposure | không | local (mặc định) hoặc network. Xem mục 13 |
 | experimental | không | Danh sách tên tính năng thử nghiệm plugin muốn dùng (mục 12) |
-| contributes.views | không | Mỗi phần tử: id (\<name\>.\<tên\>), container (dock, right-pane, left-pane), title, order (số, mặc định 100) |
+| contributes.views | không | Mỗi phần tử: id (\<name\>.\<tên\>), container (tên dạng ^[a-z][a-z0-9-]{0,31}$), title (1 đến 40 ký tự), order (số, mặc định 100) |
 | contributes.commands | không | Mỗi phần tử: id (\<name\>.\<tên\>), title |
+
+Phần \<tên\> của id gồm chữ cái, chữ số, dấu chấm và gạch ngang, tối đa 64 ký tự, ví dụ claude.sendComments.
+
+Khoá lạ ở gốc manifest, contribution lạ trong contributes, và container đúng dạng tên nhưng mdv chưa có đều chỉ sinh cảnh báo trên stderr: khoá và contribution lạ bị bỏ qua, view của container lạ bị ẩn như view của container đặt chỗ. Nhờ vậy một plugin viết cho mdv sau này, khai thêm một contribution hay một container mới đúng tinh thần thay đổi cộng thêm, vẫn nạp được trên mdv bản 1. Luật này phải có từ bản 1, vì bộ kiểm tra đã phát hành thì không sửa ngược được. supports() chỉ bảo vệ thành phần trên api và ctx; với manifest, cảnh báo là thứ báo cho người viết plugin biết mình gõ sai.
 
 --plugin-opt truyền tùy chọn cho một plugin cụ thể, nửa server đọc qua api.options. Giá trị là chuỗi. Plugin Claude dùng nó để nhận đường dẫn file trạng thái do host ghi (mục 14).
 
@@ -219,7 +223,7 @@ export async function deactivate() { ... }    // không bắt buộc
 | api.subscriptions | Mảng để plugin đẩy Disposable vào; mdv gỡ theo thứ tự ngược khi tắt |
 | api.routes.register({ method, path, payload, writes, handler }) | Đăng ký route dưới \<mount\>/api/plugin/\<name\>/\<path\>. method là GET hoặc POST. path khớp ^[a-z0-9-]{1,32}$. payload (mặc định false): nội dung request đi tới agent hay lệnh (mục 13). writes (mặc định true, chỉ có nghĩa với POST): false khai route không ghi file nào của mdv, nên vẫn chạy dưới --read-only. Trả Disposable |
 | api.events.emit(type, data, { retain }) | Đẩy sự kiện xuống mọi trang đang mở của plugin này. retain: true thì mdv giữ bản cuối theo (plugin, type) và phát lại cho trang vừa kết nối và cho listener đăng ký sau. type khớp ^[a-z][a-z0-9-.]{0,63}$, bắt đầu bằng "mdv." thì bị từ chối |
-| api.host.notify(type, data) | In cho host một dòng trên stdout: tiền tố "mdv-plugin: " rồi JSON một dòng { plugin, type, data }. mdv tự điền plugin, plugin không mạo danh được plugin khác. data không serialize được thì ném lỗi. stdout đã đóng thì bỏ qua |
+| api.host.notify(type, data) | In cho host một dòng trên stdout: tiền tố "mdv-plugin: " rồi JSON một dòng { plugin, type, data }. mdv tự điền plugin. data không serialize được thì ném lỗi. stdout đã đóng thì bỏ qua. Khi có plugin, mdv chuyển console.log, console.info, console.debug sang stderr trước khi nạp plugin, còn dòng của mdv và của host.notify ghi qua tham chiếu tới stdout giữ riêng từ trước. Nhờ vậy một plugin lỡ log tên file chứa dòng "mdv-plugin:" giả không chen được vào kênh của host. Plugin cố ý ghi thẳng process.stdout thì vẫn làm được, vì plugin chạy toàn quyền |
 | api.files.resolve(rel) | Promise của đường dẫn tuyệt đối (realpath) của rel trong thư mục gốc, qua safeResolve. Reject PathError nếu thoát gốc |
 | api.log.info, warn, error | In ra stderr kèm tiền tố tên plugin. Không bao giờ in ra stdout, để stdout chỉ có dòng của mdv và dòng của host.notify |
 
@@ -227,8 +231,9 @@ export async function deactivate() { ... }    // không bắt buộc
 
 1. Nhận { body, query }. body luôn là object thường: POST không có body thì {}; body là null, mảng, số hay chuỗi thì mdv trả 400 trước khi gọi handler. query là object chuỗi, khoá lặp lấy giá trị cuối.
 2. Trả về giá trị JSON thì mdv gửi 200; trả undefined thì 204.
-3. Ném lỗi có trường status trong khoảng 400 đến 599 và message: mdv gửi đúng status đó với message. Lỗi khác: 500 với nội dung cố định "Plugin error", chi tiết in ra stderr. Stack trace không bao giờ xuống trang.
-4. Plugin không nhận req và res thô: mdv giữ phần đọc body, giới hạn kích thước (64 KiB), parse và ghi response, để mọi route đi qua cùng một chỗ kiểm tra.
+3. Ném lỗi có trường status trong khoảng 400 đến 599 và message: mdv gửi đúng status đó, body là JSON { error: message }. Lỗi khác: 500 với body { error: "Plugin error" }, chi tiết in ra stderr. Stack trace không bao giờ xuống trang. Mọi lỗi do khoá của mdv (Origin, kiểu nội dung, kích thước, read-only) cũng trả body { error }, nên ctx.server.call đặt Error.message từ trường error cho mọi trường hợp.
+4. Handler không chọn được mã 2xx khác 200 và 204. Route nhận yêu cầu rồi xử lý bất đồng bộ (như route của plugin Claude) trả 200 kèm id của yêu cầu.
+5. Plugin không nhận req và res thô: mdv giữ phần đọc body, giới hạn kích thước (64 KiB), parse và ghi response, để mọi route đi qua cùng một chỗ kiểm tra.
 
 ## 9. Interface nửa trang
 
@@ -249,7 +254,7 @@ Cột "Bản" ghi 1 cho phần làm ngay, "đặt chỗ" cho phần đã có tê
 | ctx.mdv | 1 | { version, apiVersion, readOnly, supports(feature) } |
 | ctx.views.registerProvider(viewId, provider) | 1 | Đăng ký provider dựng view. Trả Disposable |
 | ctx.commands.register(id, handler) | 1 | Đăng ký handler cho command. Trả Disposable |
-| ctx.commands.execute(id, ...args) | 1 | Chạy command của bất kỳ plugin nào, trả Promise kết quả |
+| ctx.commands.execute(id, ...args) | 1 | Chạy command của bất kỳ plugin nào, trả Promise kết quả. Command đã có handler thì chạy ngay, kể cả khi plugin chủ của nó còn đang activate |
 | ctx.document | 1 | Tài liệu đang mở, xem bảng dưới |
 | ctx.server.call(path, body, query) | 1 | POST route của chính plugin. Gửi {} khi body undefined. Resolve JSON, resolve undefined khi 204, reject Error có trường status khi không phải 2xx |
 | ctx.server.get(path, query) | 1 | GET route của chính plugin, cùng luật trả về |
@@ -330,7 +335,7 @@ mdv làm lần lượt cho từng --plugin. Plugin nào sai thì mdv từ chối
 
 mdv dừng hẳn thay vì chạy thiếu plugin vì host dựa vào plugin: một mdv chạy thiếu plugin trông như bình thường nhưng mất chức năng mà không ai biết. Host có trách nhiệm chạy lại mdv không có plugin nếu muốn (mục 14 mô tả cách dock làm).
 
-Khi server đóng: gọi deactivate() (tối đa 3 giây), rồi gỡ api.subscriptions theo thứ tự ngược. Route bị gỡ thì request mới nhận 404, request đang chạy được làm xong.
+Khi server đóng: mdv ngừng nhận kết nối và cắt các kết nối đang mở (luồng sự kiện không tự kết thúc), đồng thời gọi deactivate() của từng plugin theo thứ tự ngược (tối đa 3 giây mỗi plugin), rồi gỡ api.subscriptions theo thứ tự ngược. Process thoát khi cả hai việc xong, chậm nhất 4 giây khi có plugin (1 giây khi không có). Route bị gỡ khi server còn chạy thì request mới nhận 404.
 
 ### Server: phục vụ plugin cho trang
 
@@ -338,12 +343,13 @@ Khi server đóng: gọi deactivate() (tối đa 3 giây), rồi gỡ api.subscr
 2. /api/config có thêm trường pluginArgs: các cờ --plugin và --plugin-opt của lần chạy này, để màn hình offline dựng lệnh chạy lại đầy đủ.
 3. \<mount\>/plugin/\<name\>/\<đường dẫn\> phục vụ file trong thư mục plugin, qua safeResolve với gốc là thư mục plugin. Chỉ các đuôi .js, .mjs, .css, .json, .svg, .png, .webp; đuôi khác 404. File .js và .mjs mang Content-Type text/javascript. Client import được module cạnh nó bằng đường dẫn tương đối.
 4. script-src của trang có thêm nguồn http://\<host\>\<mount\>/plugin/ khi có plugin, cạnh nguồn /static/ đang có. Không thêm 'self'.
-5. Sự kiện plugin đi chung kết nối /api/events mà trang đang giữ, dưới tên sự kiện plugin, mỗi sự kiện mang { plugin, type, data }. Không mở thêm kết nối: HTTP/1.1 giới hạn khoảng 6 kết nối mỗi origin, một kết nối thêm cho mỗi tab làm từ tab thứ ba trở đi request bắt đầu treo. /api/events nhận thêm cách gọi không có path, cho trang chưa mở file nào. Kết nối mới nhận trước các sự kiện retain.
+5. Sự kiện plugin đi chung kết nối /api/events mà trang đang giữ, dưới tên sự kiện plugin, mỗi sự kiện mang { plugin, type, data, seq, instance, retained }. seq tăng dần trong một lần chạy của server, instance là chuỗi ngẫu nhiên của lần chạy đó. Không mở thêm kết nối: HTTP/1.1 giới hạn khoảng 6 kết nối mỗi origin, một kết nối thêm cho mỗi tab làm từ tab thứ ba trở đi request bắt đầu treo. /api/events nhận thêm cách gọi không có path, cho trang chưa mở file nào hoặc mở file lỗi. Kết nối mới nhận trước các sự kiện retain.
+6. Mỗi lần đổi file, trang đóng kết nối cũ và mở kết nối mới theo file mới, như mdv vẫn làm. Với plugin, việc này không phải mất kết nối: ctx.server.state chỉ chuyển disconnected khi kết nối hỏng, không đổi khi trang tự đóng để theo file khác. Kết nối mới lại nhận các sự kiện retain; trang bỏ sự kiện có cùng instance và seq không lớn hơn sự kiện cùng (plugin, type) đã giao, nên listener không nghe lại tin cũ. Sự kiện không retain phát đúng trong khoảng vài mili giây giữa hai kết nối có thể mất; trạng thái cần chắc chắn tới nơi thì emit với retain.
 
 ### Trang: kích hoạt
 
 1. app.js đọc /api/config, dựng dock và tab từ contributes. Nhãn tab lúc này chỉ có tiêu đề.
-2. Với mỗi plugin có client: import(), gọi activate(ctx), chờ tối đa 5 giây.
+2. Với mỗi plugin có client: import(), gọi activate(ctx), chờ tối đa 5 giây. Các plugin được activate song song, không lần lượt: plugin A gọi command của plugin B trong lúc activate thì không phải chờ tới lượt B chỉ bắt đầu sau A.
 3. Activate ném lỗi hoặc quá hạn: plugin vào trạng thái lỗi. Mọi Disposable của nó bị gỡ ngay. Mọi view của nó hiện panel "Plugin \<displayName\> không khởi động được" kèm message, nhãn mức critical. Promise activate có chạy tiếp và gọi đăng ký sau đó thì nhận Disposable rỗng, không có tác dụng. Plugin khác chạy bình thường.
 4. View được dựng lười: provider.resolve chỉ chạy lần đầu tab đó được chọn và dock đang mở, trừ provider khai resolveEarly. Trước khi resolve, nhãn tab chỉ có tiêu đề.
 5. Nửa trang tắt khi trang đóng hoặc khi plugin vào trạng thái lỗi. Không có thao tác tắt plugin giữa chừng trong bản 1.
@@ -354,7 +360,7 @@ Khi server đóng: gọi deactivate() (tối đa 3 giây), rồi gỡ api.subscr
 |---|---|
 | Hai --plugin cùng name | Từ chối khởi động |
 | View hoặc command có id không bắt đầu bằng \<name\>. | Từ chối khởi động |
-| container không phải dock, right-pane, left-pane | Từ chối khởi động (gõ sai thì báo ngay, khác với container đặt chỗ vốn ẩn có chủ ý) |
+| container đúng dạng tên nhưng mdv chưa có | View không hiện, cảnh báo trên stderr (mục 7) |
 | View khai cho container đặt chỗ | Không hiện, không lỗi |
 | View khai mà plugin không có trường client | Panel hiện ngay "Plugin không có nửa trang", không chờ |
 | Tab được mở khi provider chưa đăng ký | Panel hiện "Đang tải"; quá 5 giây sau activate vẫn chưa có thì hiện "Plugin không dựng view này" |
@@ -363,7 +369,8 @@ Khi server đóng: gọi deactivate() (tối đa 3 giây), rồi gỡ api.subscr
 | routes.register trùng method và path | Ném lỗi |
 | routes.register với payload true khi điều kiện mục 13 không đạt | Ném lỗi, nên activate hỏng và mdv từ chối khởi động |
 | commands.execute với id chưa đăng ký, hoặc của plugin đang lỗi | Reject Error có name là CommandNotFound |
-| commands.execute khi plugin chủ command chưa activate xong | Chờ activate xong rồi chạy; plugin đó lỗi thì reject như dòng trên |
+| commands.execute khi command đã có handler | Chạy ngay, kể cả trong activate của chính plugin chủ. Nếu chờ activate xong, plugin gọi command của mình trong activate sẽ tự chờ mình tới hết hạn 5 giây |
+| commands.execute khi command chưa có handler và plugin chủ chưa activate xong | Chờ activate xong rồi tìm lại handler; vẫn không có, hoặc plugin đó lỗi, thì reject như dòng trên |
 | Provider bị dispose sau khi view đã resolve | Shadow root bị xoá nội dung, panel hiện "Plugin không dựng view này" |
 | Plugin gọi api.events.emit với type bắt đầu bằng "mdv." | Ném lỗi |
 
@@ -376,7 +383,7 @@ Khi server đóng: gọi deactivate() (tối đa 3 giây), rồi gỡ api.subscr
 
 ### Trang: mất và có lại kết nối
 
-1. Luồng sự kiện đứt: ctx.server.state chuyển disconnected, trang tự nối lại với độ trễ tăng dần (1, 2, 4, tối đa 10 giây).
+1. Luồng sự kiện đứt: ctx.server.state chuyển disconnected. Trang nối lại bằng cơ chế sẵn có của mdv: EventSource tự thử lại, và khi server dừng hẳn thì màn hình offline thăm dò /api/config mỗi 2 giây rồi mở lại luồng. Không thêm cơ chế nối lại thứ hai.
 2. Nối lại được: state chuyển connected, listener nhận lại các sự kiện retain. Server có thể đã chạy lại, nên plugin coi sự kiện retain là trạng thái hiện tại.
 3. Nối lại xong, trang đọc lại /api/config. Danh sách plugin (name và version) khác lần trước thì trang hiện banner "Plugin của mdv đã đổi, tải lại trang", vì client cũ đang chạy có thể không khớp server mới.
 4. Server dừng hẳn: màn hình offline có sẵn hiện như hiện nay. Lệnh chạy lại trên màn hình đó có thêm pluginArgs.
@@ -415,11 +422,13 @@ Trong tài liệu này, loopback nghĩa là --host là 127.0.0.1, ::1 hoặc loc
 ### Điều kiện nạp
 
 1. Plugin chỉ đến từ cờ --plugin. Không có file cấu hình trong thư mục gốc, không biến môi trường, không route nạp plugin.
-2. Thư mục plugin phải nằm ngoài thư mục gốc, so bằng phép so phân đoạn sau realpath như safeResolve.
+2. Thư mục plugin và thư mục gốc không được chứa nhau, so bằng phép so phân đoạn sau realpath như safeResolve. Thư mục plugin chứa thư mục gốc thì file .js của tài liệu sẽ được phục vụ dưới /plugin/, đường mà script-src tin.
 3. Trên Linux và macOS, manifest, mọi file plugin trỏ tới và mọi thư mục từ thư mục plugin lên tới / phải:
    - thuộc về user đang chạy mdv hoặc root;
    - không ghi được bởi others;
-   - không ghi được bởi group, trừ khi group đó là group riêng của user: gid bằng gid chính của process và /etc/group không liệt kê thành viên nào khác. Ubuntu mặc định umask 0002 với group riêng cho từng user, nên thư mục ~/.claude có mode 775; chặn mọi bit ghi của group sẽ chặn chính plugin của dock.
+   - không ghi được bởi group, trừ khi group đó là group riêng của user: gid bằng gid chính của process và bằng uid, tên group bằng tên user, /etc/group không liệt kê thành viên nào khác, và không tài khoản nào khác trong /etc/passwd lấy gid đó làm group chính (gid chính nằm trong /etc/passwd, /etc/group không liệt kê những người này). Ubuntu mặc định umask 0002 với group riêng cho từng user, nên thư mục ~/.claude có mode 775; chặn mọi bit ghi của group sẽ chặn chính plugin của dock. Group không có trong /etc/group (lấy từ LDAP, sss) thì không được tin.
+   - Thư mục thuộc root, ghi được bởi mọi người nhưng có sticky bit (như /tmp) được chấp nhận: sticky bit ngăn người khác đổi tên hay xoá mục không thuộc về họ.
+   - Đường đi lên / chạy trên realpath của thư mục plugin, nên thư mục symlink được xét ở nơi nó thật sự nằm. Bên trong thư mục plugin, mọi file và thư mục con đều được xét bằng lstat, và symlink bị từ chối, vì nơi nó trỏ tới có thể ở bất kỳ đâu.
 4. Không kiểm tra POSIX ACL. Ai được cấp quyền ghi bằng ACL lên thư mục cha của plugin thì thay được plugin. Giới hạn này được ghi nhận, không được che.
 5. Windows bỏ qua điều kiện 3.
 
@@ -470,38 +479,42 @@ Rủi ro còn lại: tài liệu vẫn dùng được HTML thường và style= 
 
 1. Dock chạy mdv với MDV_TOKEN cố định suốt phiên (đã có trong mã), nên mdv chạy lại không làm trang mất quyền và không làm dock mất liên lạc với trang.
 2. Plugin nằm trong mod dock, thư mục mdv-plugin/ gồm mdv-plugin.json, server.js, client.js. Dock tìm thư mục mod qua $.plugin.root của engine.
-3. Trước khi spawn mdv, dock chạy mdv --plugin-api. Có apiVersion 1 trong kết quả thì truyền --plugin \<thư mục\> --plugin-opt claude.status=\<đường dẫn file trạng thái\>. Không có thì chạy như hiện nay, chỉ có nút gửi trong CLI.
-4. mdv thoát mã 2 với dòng stderr bắt đầu bằng "plugin claude: ": dock chạy lại mdv không có --plugin và hiện lý do trên tab MDV. Người dùng mất nút trên web, không mất mdv.
+3. Trước khi spawn mdv, dock chạy mdv --plugin-api. Có apiVersion 1 trong kết quả thì truyền --plugin \<thư mục\> --plugin-opt claude.status=\<đường dẫn file trạng thái\>. Không có thì chạy như hiện nay, chỉ có nút gửi trong CLI, và tab MDV ghi rằng mdv này chưa có plugin.
+4. mdv dừng trước khi in liên kết, với dòng stderr bắt đầu bằng "plugin claude: ": dock chạy lại mdv không có --plugin, cùng cổng, và hiện lý do trên tab MDV. Người dùng mất nút trên web, không mất mdv. Reload mdv trong tab MDV dò lại --plugin-api và thử lại plugin.
 
 ### Trạng thái phiên và nguồn của từng trạng thái
 
-Dock tính trạng thái từ sự kiện của engine. Các sự kiện dưới đây có trong file kiểu của engine mod; cột cuối ghi đã chạy thử hay chưa.
+Dock tính trạng thái từ sự kiện của engine và giữ bốn cờ: vòng lặp chính có lượt đang chạy (kèm turnId và giờ bắt đầu), phiên đang chờ người dùng, có câu trả lời chưa xem, và dock đang xử lý một yêu cầu. Trạng thái hiện cho người đọc suy ra từ bốn cờ đó, theo thứ tự ưu tiên của bảng.
 
-| Trạng thái | summary | level | Vào khi | Ra khi | Đã chạy thử |
-|---|---|---|---|---|---|
-| Rảnh | Sẵn sàng | ok | Phiên bắt đầu; người đọc mở câu trả lời mới; lượt bị dừng | turn.start của vòng lặp chính | Chưa |
-| Đang chạy | Đang chạy (detail: 1m20s) | null | turn.start của vòng lặp chính (agentId không có) | session.state chuyển waiting; turn.complete; turn.abort | Chưa |
-| Chờ bạn trong CLI | Chờ bạn trong CLI | attention | session.state có status waiting (hộp duyệt quyền hoặc câu hỏi đang mở) | session.state trở lại busy; turn.complete | Chưa |
-| Xong, chờ bạn | Xong, chờ bạn | attention | turn.complete của vòng lặp chính | Người đọc mở lastReply (ctx.document.path bằng lastReply); gửi prompt mới | Chưa |
-| Mất kết nối với Claude Code | Mất kết nối | critical | File trạng thái không có, hoặc updatedAt cũ hơn 10 giây | File trạng thái được cập nhật | Thuộc thiết kế này |
-| Mất kết nối với mdv | Mất kết nối với mdv | critical | ctx.server.state là disconnected | state trở lại connected | Thuộc thiết kế này |
+| Trạng thái | summary | level | Vào khi | Ra khi |
+|---|---|---|---|---|
+| Chờ bạn trong CLI | Chờ bạn trong CLI | attention | session.state có status waiting (hộp duyệt quyền, câu hỏi, hộp thoại) | session.state có status bất kỳ khác waiting |
+| Đang chạy | Đang chạy (detail: 1m20s) | null | turn.start của vòng lặp chính (agentId không có) | turn.complete của vòng lặp chính |
+| Xong, chờ bạn | Xong, chờ bạn | attention | turn.complete của vòng lặp chính với reason answer và câu trả lời khác rỗng | Trang báo người đọc đã mở lastReply (route seen); một prompt mới được gửi, từ CLI hay từ trang |
+| Rảnh | Sẵn sàng | ok | Mọi trường hợp còn lại, kể cả turn.complete với reason aborted (lượt bị dừng không để lại gì mới để đọc) | |
+| Mất kết nối với Claude Code | Mất kết nối với Claude Code | critical | Nửa server của plugin thấy file trạng thái không có, hoặc updatedAt cũ hơn 10 giây | File trạng thái được cập nhật |
+| Mất kết nối với mdv | Mất kết nối với mdv | critical | ctx.server.state là disconnected | state trở lại connected |
 
-Agent nền không làm trạng thái thành "Đang chạy": session.state báo busy cả khi agent nền chạy, nên dock dùng turn.start và turn.complete của vòng lặp chính cho trạng thái chạy, chỉ dùng session.state để biết waiting.
-
-Busy, dùng cho khoá gửi: trạng thái là Đang chạy hoặc Chờ bạn trong CLI, hoặc dock đang xử lý một lần gửi khác.
+1. Agent nền không làm trạng thái thành "Đang chạy": session.state báo busy cả khi agent nền chạy, nên dock dùng turn.start và turn.complete của vòng lặp chính cho trạng thái chạy, chỉ dùng session.state để biết waiting.
+2. Khi chính dock gọi $.turn.abort, engine chạy chuỗi hook mà bỏ qua hook của plugin gọi, nên dock không dựa vào sự kiện turn.abort. Lượt bị dừng, bằng Esc trong CLI hay bằng nút trên trang, đều kết thúc bằng turn.complete với reason aborted.
+3. Mod dock nạp lại giữa lượt thì mất turnId: engine phát lại session.state busy cho plugin vừa nạp, nhưng không phát lại turn.start. Dock coi session.state đầu tiên sau khi nạp, nếu khác idle, là một lượt đang chạy không có turnId: trạng thái là Đang chạy, nút Dừng ẩn, yêu cầu dừng từ trang bị từ chối với lý do "dừng nó trong CLI". Cờ này hết khi có turn.complete của vòng lặp chính hoặc session.state về idle. Chỉ session.state đầu tiên mới được hiểu như vậy, nên agent nền chạy sau đó không làm hiện Đang chạy.
+4. Busy, dùng cho khoá gửi: đang chạy, đang chờ trong CLI, hoặc dock đang xử lý một yêu cầu khác.
+5. Nửa server của plugin so updatedAt với đồng hồ ở mỗi lần đọc (mỗi 500ms), không chỉ khi nội dung file đổi, và emit status ngay khi trạng thái kết nối đổi. Dock chết thì file ngừng đổi, và chính sự im lặng đó là tin cần báo.
 
 ### Panel
 
 1. Dòng trạng thái: chấm màu theo level, summary, detail.
-2. Ô prompt nhiều dòng. Ctrl+Enter gửi, như khung soạn comment của mdv. Nút Gửi khoá khi busy và trong lúc chờ kết quả của lần gửi trước.
-3. Nút Dừng, chỉ hiện khi Đang chạy.
-4. Khối comment:
+2. Ô prompt nhiều dòng. Ctrl+Enter gửi, như khung soạn comment của mdv. Cạnh nút Gửi có dòng nhắc "@file không được mở rộng": engine không mở rộng @file và ảnh dán cho prompt do plugin gửi, kể cả khi gửi như lời của user.
+3. Nút Gửi khoá khi busy, khi trang chưa nối được tới mdv hay tới Claude Code, và khi tab này còn một yêu cầu chưa có kết quả.
+4. Nút Dừng hiện khi vòng lặp chính có lượt đang chạy và dock biết turnId của lượt đó, kể cả khi lượt đang chờ duyệt quyền trong CLI: đó là lúc người đọc hay muốn dừng nhất.
+5. Khối comment:
    - "Gửi N comment": N là số comment chưa gửi trên mọi file của phiên (câu trả lời và file theo dõi), dock đếm trên đĩa.
    - Khi tài liệu đang mở dirty: "Lưu và gửi comment" (không có N, vì comment trong buffer chưa lưu chưa được đếm). Bấm thì ctx.document.save() rồi gửi.
    - Khi ctx.document.isComposing: nút khoá, nhãn "Đang soạn comment".
    - N bằng 0 và không dirty: khối ẩn.
-5. Lượt xong: tab hiện liên kết "Câu trả lời mới" mở lastReply bằng ctx.document.open. Không tự chuyển trang, vì người đọc có thể đang đọc hoặc sửa file khác.
-6. Kết quả của một lần gửi hiện bằng toast, chỉ ở tab trình duyệt đã gửi (so id).
+   - Khoá cùng điều kiện với nút Gửi, nên trong một tab không gửi được comment chen ngay sau một prompt chưa có kết quả.
+6. Lượt xong: dòng trạng thái hiện liên kết "Câu trả lời mới" mở lastReply bằng ctx.document.open. Không tự chuyển trang, vì người đọc có thể đang đọc hoặc sửa file khác. Khi tài liệu đang mở là lastReply, trang gọi route seen một lần cho câu trả lời đó.
+7. Kết quả của một lần gửi hiện bằng toast, chỉ ở tab trình duyệt đã gửi (so id).
 
 ### Luồng dữ liệu
 
@@ -511,37 +524,39 @@ sequenceDiagram
   participant S as mdv - nửa server plugin Claude
   participant D as Mod dock trong Claude Code
   P->>S: POST api/plugin/claude/prompt {text}
-  S->>S: host còn sống? không thì 503
-  S-->>P: 202 {id}
+  S->>S: file trạng thái còn nhịp sống? không thì 503
+  S-->>P: 200 {id}
   S->>D: dòng stdout mdv-plugin {type prompt, data {id, text}}
   D->>D: busy thì từ chối, rảnh thì prompt.submit asUser và chờ kết quả
-  D->>S: ghi file trạng thái (file tạm rồi rename), lastRequest {id, result, reason}
-  S->>S: đọc lại file mỗi 500ms, nội dung đổi thì emit status retain
-  S-->>P: sự kiện status, trang thấy lastRequest.id của mình
+  D->>S: ghi file trạng thái (file tạm rồi rename), thêm {id, result, reason} vào requests
+  S->>S: đọc lại file mỗi 500ms, trạng thái đổi thì emit status retain
+  S-->>P: sự kiện status, trang tìm id của mình trong requests
 ```
 
 1. Route của plugin:
 
    | Route | Method | payload | writes | Body | Trả về |
    |---|---|---|---|---|---|
-   | prompt | POST | true | false | { text }, tối đa 32 KiB | 202 { id } |
-   | send-comments | POST | false | false | không | 202 { id } |
-   | stop | POST | false | false | không | 202 { id } |
+   | prompt | POST | true | false | { text }, không rỗng, tối đa 32 KiB | 200 { id } |
+   | send-comments | POST | false | false | không | 200 { id } |
+   | stop | POST | false | false | không | 200 { id } |
+   | seen | POST | false | false | { path } của câu trả lời người đọc vừa mở | 200 { id } |
    | status | GET | | | | Bản status hiện tại |
 
-2. Host còn sống nghĩa là file trạng thái có và updatedAt trong 10 giây gần nhất. Không thì ba route POST trả 503 "Không có Claude Code nối với mdv này", vì không ai đọc stdout để nhận yêu cầu.
-3. Server cấp id (chuỗi ngẫu nhiên) cho mỗi yêu cầu và đưa vào data của dòng stdout. Trang khoá nút từ lúc bấm tới khi status có lastRequest.id bằng id của mình, hoặc quá 15 giây thì hiện "Không nhận được phản hồi từ Claude Code".
+2. Host còn sống nghĩa là file trạng thái có và updatedAt trong 10 giây gần nhất. Không thì các route POST trả 503 "Không có Claude Code nối với mdv này", vì không ai đọc stdout để nhận yêu cầu.
+3. Server cấp id (chuỗi ngẫu nhiên) cho mỗi yêu cầu và đưa vào data của dòng stdout. Trang khoá nút từ lúc bấm tới khi requests trong status có id của mình, hoặc quá 15 giây thì hiện "Không nhận được phản hồi từ Claude Code".
 4. Dock đọc stdout của mdv theo dòng:
-   - chỉ đưa phần có stream là stdout vào bộ đệm dòng; stderr vẫn được giữ trong biến chẩn đoán để hiện lý do khi mdv dừng;
-   - bộ đệm là biến cục bộ của mỗi lần spawn, nối các mảnh (một dòng có thể vắt qua hai mảnh, một mảnh có thể chứa nhiều dòng), bỏ dòng dài hơn 64 KiB;
-   - chỉ xử lý dòng bắt đầu đúng bằng "mdv-plugin: ", parse được, plugin là claude;
-   - xử lý yêu cầu ngoài vòng đọc, qua một hàng đợi có khoá dùng chung với nút gửi trong CLI. Vòng đọc không await việc xử lý, và biết mình đã cũ sau restart mdv bằng số thế hệ riêng, không bằng cờ toàn cục.
-5. Khoá busy nằm ở dock: prompt và send-comments bị từ chối khi busy, lastRequest.result là rejected kèm reason.
+   - chỉ đưa phần có stream là stdout vào bộ đệm dòng; mọi phần, cả stderr, được giữ 4000 ký tự cuối trong biến chẩn đoán để hiện lý do khi mdv dừng;
+   - bộ đệm là biến cục bộ của mỗi lần spawn, nối các mảnh (một dòng có thể vắt qua hai mảnh, một mảnh có thể chứa nhiều dòng), bỏ trọn dòng dài hơn 64 KiB tới ký tự xuống dòng của nó;
+   - chỉ xử lý dòng bắt đầu đúng bằng "mdv-plugin: ", parse được, plugin là claude, có data.id là chuỗi;
+   - xử lý yêu cầu ngoài vòng đọc, qua một hàng đợi dùng chung với nút gửi comment trong CLI. Vòng đọc không await việc xử lý. Mỗi lần spawn mdv nhận một số thế hệ; yêu cầu đọc từ lần spawn cũ hơn bị bỏ.
+5. Khoá busy nằm ở dock: prompt và send-comments bị từ chối khi busy, kết quả là rejected kèm reason.
 6. prompt.submit được gọi với asUser và không có wait: false, nên kể cả khi lọt khoá, prompt chờ tới khi phiên rảnh chứ không chen vào lượt đang chạy. Dock chờ kết quả của submit: kết quả có drop (hook từ chối, giới hạn của host) thì result là dropped kèm lý do.
-7. send-comments chỉ xoá comment khỏi file sau khi submit được nhận. Bị drop thì comment còn nguyên trong file.
+7. send-comments chỉ xoá comment khỏi file sau khi submit được nhận. Bị drop thì comment còn nguyên trong file. File được lưu lại trong lúc chờ submit thì giữ comment của nó, để lần gửi sau mang đi, thay vì bị ghi đè bằng bản dựng trước đó. Nút gửi trong CLI đi cùng đường này.
 8. stop gọi $.turn.abort({ turnId }) với turnId lấy từ turn.start của vòng lặp chính.
-9. File trạng thái: đường dẫn do dock chọn và truyền qua --plugin-opt claude.status. Dock đặt nó trong thư mục .orig của phiên, thư mục bắt đầu bằng dấu chấm nên không hiện trong cây và không đánh thức watcher. Thư mục phiên nằm cạnh file transcript, chỉ user ghi được; không đặt dưới /tmp, nơi user khác tạo trước được thư mục cha rồi tráo file trạng thái hay bản gốc .orig. Nội dung: { updatedAt, hostPid, state, turnStartedAt, pendingComments, lastReply, lastRequest: { id, type, result, reason } }. Dock ghi lại mỗi 2 giây kể cả khi không có gì đổi (để updatedAt làm nhịp sống), ghi file tạm rồi đổi tên vì $.fs.write của engine không ghi nguyên tử còn $.fs.rename thì có. Ngay lần đầu (state Rảnh, pendingComments 0) cũng ghi.
-10. lastReply là đường dẫn tương đối trong thư mục gốc của mdv. Ngoài gốc thì dock để null và tab không hiện liên kết.
+9. File trạng thái: đường dẫn do dock chọn và truyền qua --plugin-opt claude.status. Dock đặt nó trong thư mục .orig của phiên, thư mục bắt đầu bằng dấu chấm nên không hiện trong cây và không đánh thức watcher. Thư mục phiên nằm cạnh file transcript, chỉ user ghi được; không đặt dưới /tmp, nơi user khác tạo trước được thư mục cha rồi tráo file trạng thái hay bản gốc .orig. Nội dung: { updatedAt, state (idle, running, waiting, done), busy, canStop, turnStartedAt, pendingComments, lastReply, requests }. requests giữ 20 kết quả gần nhất { id, type, result, reason }, không chỉ kết quả cuối: hai yêu cầu cách nhau vài mili giây được ghi trong cùng một nhịp đọc 500ms, và trang của yêu cầu thứ nhất vẫn phải tìm thấy id của mình. Dock ghi lại mỗi 2 giây kể cả khi không có gì đổi (để updatedAt làm nhịp sống) và ngay khi có thay đổi, ghi file tạm rồi đổi tên vì $.fs.write của engine không ghi nguyên tử còn $.fs.rename thì có. Dock ghi lần đầu trước khi spawn mdv, để nửa server thấy nhịp sống ngay khi activate.
+10. lastReply là tên file câu trả lời mới nhất, tương đối với thư mục phiên, cũng là thư mục gốc của mdv.
+11. Nửa server chỉ chuyển cho trang các trường của bảng trên, đúng kiểu, bất kể file chứa gì thêm.
 
 ### Điều kiện đã có ở dock
 
@@ -561,7 +576,7 @@ Dock chỉ gửi dòng comment không có trong bản gốc .orig, so sau khi c�
 | Decorator cây file | Đặt chỗ | Ca F1 |
 | Menu, phím tắt, bảng lệnh cho command | Đặt chỗ | Ca F4, F5 |
 
-Thứ tự làm bản 1:
+Thứ tự làm bản 1, cả ba bước đã có mã và test:
 
 1. Lõi server: manifest, --plugin-api, --plugin-opt, kiểm tra nạp, routes, events đi chung /api/events, host.notify, phục vụ file plugin, script-src thêm /plugin/. Sau bước này dock gọi được plugin bằng curl.
 2. Trang: dock container, ctx, toast, token, stylesheet, sửa handler bàn phím, bắt lỗi, đọc lại config khi nối lại. Kiểm tra bằng plugin mẫu.
@@ -593,7 +608,7 @@ Thứ tự làm bản 1:
    - dòng stdout bị cắt giữa hai mảnh vẫn được ghép; mảnh stderr chen giữa không làm hỏng dòng stdout; dòng quá dài bị bỏ;
    - restart mdv trong lúc đang xử lý một yêu cầu không đẩy tab vào trạng thái lỗi;
    - prompt bị từ chối khi busy, kể cả khi đang waiting; agent nền không làm busy;
-   - submit bị drop thì comment còn trong file và lastRequest.result là dropped;
+   - submit bị drop thì comment còn trong file và kết quả của yêu cầu trong requests là dropped;
    - stop gọi abort với đúng turnId;
    - mdv thoát mã 2 vì plugin thì dock chạy lại không có --plugin.
 

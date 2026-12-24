@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { resolveRoot } from '../src/paths.js';
-import { createApp, listen, normalizePrefix } from '../src/server.js';
+import { APP_VERSION, createApp, listen, normalizePrefix } from '../src/server.js';
+import { loadPlugins } from '../src/plugins.js';
 import { clearTreeCache } from '../src/tree.js';
 
 // The shared fixture ---------------------------------------------------------
@@ -86,7 +87,14 @@ Some prose.
  * one feature's files can no longer reach into another feature's fixture, which
  * is the reason the one big spec was split in the first place.
  */
-export async function launch({ readOnly = false, prefix = '', password = null, title = null, onShutdown = null, serveAll = false } = {}) {
+export const HELLO_PLUGIN = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'examples', 'plugins', 'hello');
+
+/**
+ * plugins: [{ dir, options }]. Each folder is copied to a fresh temporary one
+ * first, so its server module is imported anew and keeps no state from the
+ * spec before.
+ */
+export async function launch({ readOnly = false, prefix = '', password = null, title = null, onShutdown = null, serveAll = false, plugins = [], notify = () => {} } = {}) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-e2e-'));
   const root = await resolveRoot(tmp);
 
@@ -105,7 +113,28 @@ export async function launch({ readOnly = false, prefix = '', password = null, t
   await fs.writeFile(path.join(root, 'src', 'index.js'), 'console.log(1)'); // no markdown: must be pruned
 
   clearTreeCache();
-  const server = createApp({ root, readOnly, prefix, password, title, onShutdown, serveAll });
+  const pluginDirs = [];
+  const options = {};
+  for (const { dir, options: opts } of plugins) {
+    const copy = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-plugin-'));
+    await fs.cp(dir, copy, { recursive: true });
+    pluginDirs.push(copy);
+    const name = JSON.parse(await fs.readFile(path.join(copy, 'mdv-plugin.json'), 'utf8')).name;
+    if (opts) options[name] = opts;
+  }
+  const pluginHost = plugins.length
+    ? await loadPlugins(pluginDirs.map((dir) => ({ dir })), {
+        root,
+        appVersion: APP_VERSION,
+        readOnly,
+        mount: normalizePrefix(prefix),
+        password,
+        options,
+        notify,
+        checkPermissions: false,
+      })
+    : null;
+  const server = createApp({ root, readOnly, prefix, password, title, onShutdown, serveAll, plugins: pluginHost });
   const address = await listen(server, { port: 0, host: '127.0.0.1' });
   // Carries the mount point, so a spec goes to `${base}/?path=...` either way and
   // only the prefix spec has to know the difference.
@@ -114,7 +143,9 @@ export async function launch({ readOnly = false, prefix = '', password = null, t
   const stop = async () => {
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
+    await pluginHost?.deactivate();
     await fs.rm(root, { recursive: true, force: true });
+    for (const dir of pluginDirs) await fs.rm(dir, { recursive: true, force: true });
   };
 
   return { root, base, server, stop };

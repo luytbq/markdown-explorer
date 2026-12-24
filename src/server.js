@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createAuth, createTokenAuth } from './auth.js';
 import { PathError, safeResolve, toNative, toPosix } from './paths.js';
+import { ROUTE_BODY_LIMIT } from './plugins.js';
 import { MARKDOWN_RE, renderMarkdown } from './render.js';
 import { searchContents } from './search.js';
 import { clearTreeCache, getTree } from './tree.js';
@@ -46,6 +47,11 @@ const MIME = {
 };
 const mimeFor = (file) => MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
 
+const PLUGIN_ROUTE_RE = /^\/api\/plugin\/([a-z][a-z0-9-]{0,31})\/([a-z0-9-]{1,32})$/;
+const PLUGIN_FILE_RE = /^\/plugin\/([a-z][a-z0-9-]{0,31})\/(.+)$/;
+// .mjs is not in MIME, and a module script refuses anything but a JavaScript type.
+const pluginFileType = (file) => (/\.m?js$/i.test(file) ? {} : { 'Content-Type': mimeFor(file) });
+
 /**
  * Rendered markdown keeps its raw html (render.js), so a document can carry
  * <script>, onerror= or a javascript: link, and the page runs it with every
@@ -80,8 +86,10 @@ const PAGE_SCRIPT_HASHES = { 'index.html': inlineScriptHashes('index.html'), 'lo
  * hostAllowed has vetted by then. A source with the http scheme also matches
  * https, so a page behind a TLS-terminating proxy still loads its scripts.
  */
-function pageCsp(file, req, mount) {
-  const scripts = `http://${req.headers.host}${mount}/static/`;
+function pageCsp(file, req, mount, withPlugins = false) {
+  // Plugin clients are served from their own folder under /plugin/, never from
+  // the documents, so trusting that path does not trust anything a document brings.
+  const scripts = `http://${req.headers.host}${mount}/static/${withPlugins ? ` http://${req.headers.host}${mount}/plugin/` : ''}`;
   return [
     "default-src 'self'",
     `script-src ${scripts} ${PAGE_SCRIPT_HASHES[file].join(' ')}`.trim(),
@@ -235,7 +243,10 @@ export function createApp({
   latestVersion = () => null,
   // The process belongs to whoever called createApp, so stopping it is theirs too.
   onShutdown = null,
+  // A PluginHost from loadPlugins: plugins activate before the server exists.
+  plugins = null,
 }) {
+  const hasPlugins = plugins !== null && plugins.plugins.length > 0;
   // A change reported to the page makes it refresh the explorer, which marks the
   // files holding comments; inside the cached second it would get the old answer.
   const watcher = new Watcher({ onChange: clearTreeCache });
@@ -685,8 +696,12 @@ export function createApp({
     await serveStatic(res, abs, 200, assetHeaders(abs));
   }
 
+  /**
+   * One stream per page. Without a path it only carries plugin events, for a
+   * page with no document open; with one it also carries that file's changes.
+   */
   async function handleEvents(req, res, relPosix) {
-    const abs = await safeResolve(root, relPosix);
+    const abs = relPosix === null ? null : await safeResolve(root, relPosix);
 
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -696,8 +711,85 @@ export function createApp({
     });
     res.write(': connected\n\n');
 
+    const detach = plugins ? plugins.hub.attach(res) : () => {};
+    if (abs === null) return req.on('close', detach);
     const client = await watcher.subscribe(res, { absPath: abs, relPath: relPosix });
-    req.on('close', () => watcher.unsubscribe(client));
+    req.on('close', () => {
+      detach();
+      watcher.unsubscribe(client);
+    });
+  }
+
+  /**
+   * A plugin's route, under the same locks as a write and in the same order:
+   * read-only (unless the route writes nothing of mdv's), Origin, content type,
+   * then the body. The session and token gates ran before the router got here.
+   * The handler never sees req or res, so every route passes through this one
+   * place.
+   */
+  async function handlePluginRoute(req, res, url, name, routePath) {
+    const { route, other, plugin } = plugins.findRoute(name, req.method, routePath);
+    if (!route) return other ? sendText(res, 405, 'Method not allowed') : sendText(res, 404, 'Not found');
+
+    let body = {};
+    if (req.method === 'POST') {
+      if (readOnly && route.writes) return sendJson(res, 403, { error: 'Read-only. Restart without --read-only.' });
+      if (!originAllowed(req)) return sendJson(res, 403, { error: 'Forbidden origin' });
+      if (!isJson(req)) return sendJson(res, 415, { error: 'Expected application/json' });
+      let text;
+      try {
+        text = await readBody(req, ROUTE_BODY_LIMIT);
+      } catch (err) {
+        if (!(err instanceof BodyTooLarge)) throw err;
+        sendJson(res, 413, { error: 'Body too large' });
+        return req.resume();
+      }
+      if (text.trim() !== '') {
+        try {
+          body = JSON.parse(text);
+        } catch {
+          return sendJson(res, 400, { error: 'Bad request' });
+        }
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+          return sendJson(res, 400, { error: 'The body must be a JSON object' });
+        }
+      }
+    }
+    // A repeated key keeps its last value.
+    const query = Object.fromEntries(url.searchParams);
+
+    let result;
+    try {
+      result = await route.handler({ body, query });
+    } catch (err) {
+      if (Number.isInteger(err?.status) && err.status >= 400 && err.status <= 599) {
+        return sendJson(res, err.status, { error: String(err.message ?? '') });
+      }
+      plugin.log.error(`route ${req.method} ${routePath}: ${err?.stack ?? err}`);
+      return sendJson(res, 500, { error: 'Plugin error' });
+    }
+    if (result === undefined) {
+      res.writeHead(204);
+      return res.end();
+    }
+    let payload;
+    try {
+      payload = JSON.stringify(result);
+    } catch {
+      payload = undefined;
+    }
+    if (payload === undefined) {
+      plugin.log.error(`route ${req.method} ${routePath}: the handler returned something that is not JSON`);
+      return sendJson(res, 500, { error: 'Plugin error' });
+    }
+    sendJson(res, 200, payload);
+  }
+
+  /** A file of a plugin's own folder, which is where its client and assets live. */
+  async function handlePluginFile(res, name, rel) {
+    const abs = await plugins.resolveFile(name, rel);
+    if (!abs) return sendText(res, 404, 'Not found');
+    await serveStatic(res, abs, 200, { 'Content-Type': 'text/javascript; charset=utf-8', ...pluginFileType(abs) });
   }
 
   /**
@@ -843,6 +935,8 @@ export function createApp({
         if (pathname === '/api/rename') return await handleRename(req, res);
         if (pathname === '/api/move') return await handleMove(req, res);
         if (pathname === '/api/shutdown') return handleShutdown(req, res);
+        const pluginRoute = hasPlugins && PLUGIN_ROUTE_RE.exec(pathname);
+        if (pluginRoute) return await handlePluginRoute(req, res, url, pluginRoute[1], pluginRoute[2]);
         return sendText(res, 405, 'Method not allowed');
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -851,8 +945,15 @@ export function createApp({
 
       if (pathname === '/' || pathname === '/index.html') {
         return await serveStatic(res, path.join(PUBLIC_DIR, 'index.html'), 200, {
-          'Content-Security-Policy': pageCsp('index.html', req, mount),
+          'Content-Security-Policy': pageCsp('index.html', req, mount, hasPlugins),
         });
+      }
+
+      if (hasPlugins && req.method === 'GET') {
+        const pluginRoute = PLUGIN_ROUTE_RE.exec(pathname);
+        if (pluginRoute) return await handlePluginRoute(req, res, url, pluginRoute[1], pluginRoute[2]);
+        const pluginFile = PLUGIN_FILE_RE.exec(pathname);
+        if (pluginFile) return await handlePluginFile(res, pluginFile[1], pluginFile[2]);
       }
 
       if (pathname.startsWith('/static/')) {
@@ -876,6 +977,8 @@ export function createApp({
           appVersion: APP_VERSION,
           latestVersion: latestVersion(),
           shutdown: onShutdown !== null && !readOnly,
+          plugins: plugins ? plugins.describe() : [],
+          pluginArgs: plugins ? plugins.args : [],
         });
 
       if (pathname === '/api/file') {
@@ -890,11 +993,7 @@ export function createApp({
         return await handleRaw(res, rel);
       }
 
-      if (pathname === '/api/events') {
-        const rel = url.searchParams.get('path');
-        if (rel === null) return sendText(res, 400, 'Missing path');
-        return await handleEvents(req, res, rel);
-      }
+      if (pathname === '/api/events') return await handleEvents(req, res, url.searchParams.get('path'));
 
       if (pathname.startsWith('/files/')) {
         return await handleAsset(res, pathname.slice('/files/'.length));

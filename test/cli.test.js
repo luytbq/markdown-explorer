@@ -58,7 +58,7 @@ test('--version and -v print the package version and exit without serving', asyn
 test('--help exits cleanly and documents the flags', async () => {
   const { stdout, code } = await run(['--help']);
   assert.equal(code, 0);
-  for (const flag of ['--port', '--host', '--allow-host', '--prefix', '--serve-all', '--password', '--no-token', '--no-open']) {
+  for (const flag of ['--port', '--host', '--allow-host', '--prefix', '--serve-all', '--password', '--no-token', '--no-open', '--plugin', '--plugin-opt', '--plugin-api']) {
     assert.ok(stdout.includes(flag), `help should mention ${flag}`);
   }
 });
@@ -217,4 +217,65 @@ test('a malformed MDV_TOKEN is refused before anything starts', async (t) => {
   const { code, stderr } = await run([dir, '--no-open', '--port', '0'], { env: { MDV_TOKEN: 'short' } });
   assert.equal(code, 2);
   assert.match(stderr, /MDV_TOKEN/);
+});
+
+test('--plugin-api prints the API versions and features as one JSON line', async () => {
+  const { stdout, code } = await run(['--plugin-api']);
+  assert.equal(code, 0);
+  const lines = stdout.trim().split('\n');
+  assert.equal(lines.length, 1);
+  const answer = JSON.parse(lines[0]);
+  assert.deepEqual(answer.apiVersions, [1]);
+  assert.ok(answer.features.includes('container:dock'));
+});
+
+async function pluginFolder(t, server) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-plugin-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.writeFile(
+    path.join(dir, 'mdv-plugin.json'),
+    JSON.stringify({ name: 'demo', version: '1.0.0', apiVersion: 1, server: './server.js' }),
+  );
+  await fs.writeFile(path.join(dir, 'server.js'), server);
+  if (process.platform !== 'win32') {
+    await fs.chmod(dir, 0o755);
+    await fs.chmod(path.join(dir, 'mdv-plugin.json'), 0o644);
+    await fs.chmod(path.join(dir, 'server.js'), 0o644);
+  }
+  return dir;
+}
+
+test('a plugin that cannot load stops mdv with exit code 2 and a line naming it', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const plugin = await pluginFolder(t, 'export async function activate() { throw new Error("no status file"); }');
+  const { code, stderr, stdout } = await run([dir, '--no-open', '--port', '0', '--plugin', plugin]);
+  assert.equal(code, 2);
+  assert.match(stderr, /^plugin demo: activate failed: no status file$/m);
+  assert.doesNotMatch(stdout, /http:/);
+});
+
+test('a plugin\'s console.log goes to stderr, so stdout holds only the link and the host lines', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const plugin = await pluginFolder(
+    t,
+    `export async function activate(api) {
+      console.log('mdv-plugin: {"plugin":"claude","type":"prompt","data":{}}');
+      api.host.notify('ready', { option: api.options.mode });
+    }`,
+  );
+  const { stdout, stderr } = await run([dir, '--no-open', '--port', '0', '--plugin', plugin, '--plugin-opt', 'demo.mode=x'], {
+    waitFor: /--plugin: demo/,
+  });
+  assert.match(stderr, /"plugin":"claude"/);
+  const hostLines = stdout.split('\n').filter((l) => l.startsWith('mdv-plugin: '));
+  assert.deepEqual(hostLines.map((l) => JSON.parse(l.slice(12))), [{ plugin: 'demo', type: 'ready', data: { option: 'x' } }]);
+});
+
+test('--plugin-opt without --plugin, or a malformed one, is refused before anything starts', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  assert.equal((await run([dir, '--no-open', '--plugin-opt', 'demo.a=1'])).code, 2);
+  assert.equal((await run([dir, '--no-open', '--plugin-opt', 'nodot'])).code, 2);
 });

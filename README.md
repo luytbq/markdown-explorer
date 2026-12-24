@@ -78,9 +78,16 @@ mdv [directory] [options]
   --password <p>    require this password to sign in
   --title <t>       name shown in the browser tab (default markdown-explorer)
   --no-open         do not launch a browser
+  --plugin <dir>    load the plugin in this folder (repeatable, experimental)
+  --plugin-opt <n.k=v>  pass an option to plugin n (repeatable)
+  --plugin-api      print the plugin API versions this mdv supports, as JSON
   -v, --version     print the version
   -h, --help        show this
 ```
+
+### Plugins
+
+Plugins are experimental: the interface may change before 1.0. A plugin is a folder with an mdv-plugin.json manifest and optional server and page modules, and it runs with your full rights, so mdv loads only what you name with --plugin, and refuses a folder that another user can write to. Its views live in a dock along the bottom of the page. The interface and the rules a plugin must meet are in docs/plugin-design.md; examples/plugins/hello is a small working one.
 
 ### Update check
 

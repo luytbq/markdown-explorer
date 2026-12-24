@@ -1,0 +1,12 @@
+{
+  "name": "hello",
+  "displayName": "Hello",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "server": "./server.js",
+  "client": "./client.js",
+  "contributes": {
+    "views": [{ "id": "hello.main", "container": "dock", "title": "Hello", "order": 10 }],
+    "commands": [{ "id": "hello.greet", "title": "Say hello" }]
+  }
+}

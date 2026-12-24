@@ -82,6 +82,44 @@
   --hl-added-bg: #0f2f17;
 }
 
+/* The tokens plugins may rely on: named, stable, and following the theme. The
+   variables above are mdv's own and may change in any release. */
+:root {
+  --mdv-bg: var(--bg);
+  --mdv-bg-pane: var(--bg-pane);
+  --mdv-bg-code: var(--bg-code);
+  --mdv-fg: var(--fg);
+  --mdv-fg-muted: var(--fg-muted);
+  --mdv-border: var(--border);
+  --mdv-hover: var(--hover);
+  --mdv-accent: var(--accent);
+  --mdv-accent-bg: var(--accent-bg);
+  --mdv-ok: #1a7f37;
+  --mdv-attention: #bf8700;
+  --mdv-critical: #cf222e;
+  --mdv-font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+  --mdv-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  --mdv-radius: 6px;
+  --mdv-space-1: 4px;
+  --mdv-space-2: 8px;
+  --mdv-space-3: 12px;
+  --mdv-space-4: 16px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --mdv-ok: #3fb950;
+    --mdv-attention: #d29922;
+    --mdv-critical: #f85149;
+  }
+}
+
+:root[data-theme='dark'] {
+  --mdv-ok: #3fb950;
+  --mdv-attention: #d29922;
+  --mdv-critical: #f85149;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -382,7 +420,7 @@ body {
   flex: 1;
   min-height: 0;
   width: 100%;
-  padding: 40px 32px 60vh;
+  padding: 40px 32px max(60vh, calc(var(--mdv-dock-h, 0px) + 32px));
   border: 0;
   outline: 0;
   resize: none;
@@ -959,7 +997,7 @@ body > #ctx-menu button:focus-visible {
 }
 
 .markdown-body {
-  padding: 40px 32px 60vh;
+  padding: 40px 32px max(60vh, calc(var(--mdv-dock-h, 0px) + 32px));
   /* A bare url is one unbreakable word, and on a phone one of those is wider than
      the column. Without this it pushes the whole page sideways. */
   overflow-wrap: break-word;
@@ -1234,7 +1272,8 @@ body > #composer .composer-actions button:hover {
 /* Touch only: app.js never shows it for a mouse. */
 body > #comment-button {
   position: fixed;
-  bottom: calc(20px + env(safe-area-inset-bottom));
+  /* Above the plugin dock when there is one, never on top of its tabs. */
+  bottom: calc(20px + max(env(safe-area-inset-bottom), var(--mdv-dock-h, 0px)));
   left: 50%;
   z-index: 10;
   padding: 12px 22px;
@@ -1538,13 +1577,13 @@ body > #drawer-scrim {
 
   /* The document gets the width back that the columns were taking. */
   .markdown-body {
-    padding: 24px 16px 40vh;
+    padding: 24px 16px max(40vh, calc(var(--mdv-dock-h, 0px) + 24px));
   }
 
   /* Must move with .markdown-body: the words are not allowed to jump sideways
      when the mode changes. */
   #editor {
-    padding: 24px 16px 40vh;
+    padding: 24px 16px max(40vh, calc(var(--mdv-dock-h, 0px) + 24px));
   }
 
   #modebar {
@@ -1610,5 +1649,229 @@ body > #drawer-scrim {
 @media (prefers-reduced-motion: reduce) {
   .markdown-body .line-hit {
     animation: none;
+  }
+}
+
+/* Plugin dock --------------------------------------------------------------
+
+   Every rule is scoped to a direct child of body: a document heading becomes an
+   id, and raw html in a document can carry any class, but neither is ever a
+   child of body. z-index 7 keeps the drawers (8, 9), the comment composer and
+   the menus (10), the lightbox (20), the toasts (25) and the offline screen
+   (30) above it. */
+body > .mdx-dock {
+  position: fixed;
+  bottom: 0;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  max-width: 100vw;
+  padding: 0 12px;
+  pointer-events: none;
+}
+
+body > .mdx-dock > * {
+  pointer-events: auto;
+}
+
+body > .mdx-dock .mdx-dock-resize {
+  height: 6px;
+  margin: 0 8px -3px;
+  cursor: ns-resize;
+}
+
+body > .mdx-dock[data-collapsed='true'] .mdx-dock-resize {
+  cursor: default;
+}
+
+body > .mdx-dock .mdx-dock-bar {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: var(--bg-pane);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
+}
+
+body > .mdx-dock[data-collapsed='false'] .mdx-dock-bar {
+  box-shadow: none;
+}
+
+body > .mdx-dock .mdx-dock-tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+body > .mdx-dock .mdx-dock-tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  max-width: 22rem;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+body > .mdx-dock .mdx-dock-tab[aria-selected='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--fg);
+}
+
+body > .mdx-dock .mdx-dock-title {
+  font-weight: 600;
+}
+
+body > .mdx-dock .mdx-dock-summary,
+body > .mdx-dock .mdx-dock-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body > .mdx-dock .mdx-dock-detail {
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+body > .mdx-dock .mdx-dock-mark--ok {
+  color: var(--mdv-ok);
+  opacity: 0.6;
+}
+
+body > .mdx-dock .mdx-dock-mark--attention {
+  color: var(--mdv-attention);
+}
+
+body > .mdx-dock .mdx-dock-mark--critical {
+  color: var(--mdv-critical);
+}
+
+body > .mdx-dock .mdx-dock-scroll,
+body > .mdx-dock .mdx-dock-toggle {
+  flex: none;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+body > .mdx-dock .mdx-dock-scroll[hidden] {
+  display: none;
+}
+
+body > .mdx-dock .mdx-dock-panels {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-top: 0;
+  background: var(--bg);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
+}
+
+body > .mdx-dock .mdx-dock-panels[hidden],
+body > .mdx-dock .mdx-dock-panel[hidden],
+body > .mdx-dock .mdx-dock-host[hidden],
+body > .mdx-dock .mdx-dock-message[hidden] {
+  display: none;
+}
+
+body > .mdx-dock .mdx-dock-panel {
+  height: 100%;
+  overflow: auto;
+  padding: 12px 14px;
+  outline: none;
+}
+
+body > .mdx-dock .mdx-dock-message {
+  color: var(--fg-muted);
+}
+
+body > .mdx-dock .mdx-dock-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+body > .mdx-toasts {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + max(env(safe-area-inset-bottom), var(--mdv-dock-h, 0px)));
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+body > .mdx-toasts .mdx-toast {
+  max-width: 24rem;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-pane);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  color: var(--fg);
+  pointer-events: auto;
+}
+
+body > .mdx-toasts .mdx-toast--ok {
+  border-left: 3px solid var(--mdv-ok);
+}
+
+body > .mdx-toasts .mdx-toast--attention {
+  border-left: 3px solid var(--mdv-attention);
+}
+
+body > .mdx-toasts .mdx-toast--critical {
+  border-left: 3px solid var(--mdv-critical);
+}
+
+@media (max-width: 760px) {
+  body > .mdx-dock {
+    right: 0;
+    left: 0;
+    padding: 0;
+  }
+
+  body > .mdx-dock .mdx-dock-bar {
+    min-height: 40px;
+    border-right: 0;
+    border-left: 0;
+    border-radius: 0;
+  }
+
+  body > .mdx-dock .mdx-dock-panels {
+    border-right: 0;
+    border-left: 0;
+  }
+
+  body > .mdx-dock .mdx-dock-bar,
+  body > .mdx-dock[data-collapsed='false'] .mdx-dock-panels {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  body > .mdx-dock[data-collapsed='false'] .mdx-dock-bar {
+    padding-bottom: 0;
+  }
+}
+
+@media print {
+  body > .mdx-dock,
+  body > .mdx-toasts {
+    display: none;
   }
 }

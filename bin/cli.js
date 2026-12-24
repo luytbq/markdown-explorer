@@ -6,10 +6,17 @@ import { parseArgs } from 'node:util';
 
 import { TOKEN_RE } from '../src/auth.js';
 import { resolveRoot } from '../src/paths.js';
+import { API_VERSIONS, FEATURES, PluginLoadError, loadPlugins, parsePluginOpts } from '../src/plugins.js';
 import { APP_VERSION, createApp, listen, normalizePrefix } from '../src/server.js';
 import { createUpdateCheck, updateCheckDisabled } from '../src/update.js';
 
 const MIN_PASSWORD_LENGTH = 12;
+
+// stdout carries the printed link and the lines plugins send their host, and a
+// host parses both. Everything else, a plugin's stray console.log included,
+// goes to stderr, so this is the only way onto stdout.
+const stdoutWrite = process.stdout.write.bind(process.stdout);
+const say = (line = '') => stdoutWrite(`${line}\n`);
 
 const USAGE = `
   mdv [directory] [options]
@@ -26,6 +33,10 @@ const USAGE = `
     --password <p>    require this password to sign in
     --no-token        serve without the access token in the printed link
     --title <t>       name shown in the browser tab (default markdown-explorer)
+    --plugin <dir>    load the plugin in this folder (repeatable). A plugin runs
+                      with every right mdv has: load only code you trust
+    --plugin-opt <name.key=value>  pass an option to a plugin (repeatable)
+    --plugin-api      print the plugin API versions and features as JSON
     --no-open         do not launch a browser
     -v, --version     print the version
     -h, --help        show this
@@ -71,6 +82,9 @@ async function main() {
         password: { type: 'string' },
         'no-token': { type: 'boolean', default: false },
         title: { type: 'string' },
+        plugin: { type: 'string', multiple: true, default: [] },
+        'plugin-opt': { type: 'string', multiple: true, default: [] },
+        'plugin-api': { type: 'boolean', default: false },
         // parseArgs has no --no-<flag> support, so the negation is its own option.
         'no-open': { type: 'boolean', default: false },
         version: { type: 'boolean', short: 'v', default: false },
@@ -85,12 +99,24 @@ async function main() {
 
   const { values, positionals } = parsed;
   if (values.help) {
-    console.log(USAGE);
+    say(USAGE);
     return;
   }
   if (values.version) {
-    console.log(APP_VERSION);
+    say(APP_VERSION);
     return;
+  }
+  if (values['plugin-api']) {
+    say(JSON.stringify({ apiVersions: API_VERSIONS, features: FEATURES }));
+    return;
+  }
+
+  let pluginOptions;
+  try {
+    pluginOptions = parsePluginOpts(values['plugin-opt']);
+  } catch (err) {
+    console.error(err.message);
+    process.exit(2);
   }
 
   const port = values.port === undefined ? 4321 : Number(values.port);
@@ -154,6 +180,36 @@ async function main() {
     process.exit(1);
   }
 
+  let plugins = null;
+  if (values.plugin.length > 0) {
+    console.log = console.info = console.debug = (...args) => console.error(...args);
+    try {
+      plugins = await loadPlugins(
+        values.plugin.map((dir) => ({ dir })),
+        {
+          root,
+          appVersion: APP_VERSION,
+          host,
+          allowHosts: values['allow-host'],
+          password: values.password ?? null,
+          readOnly: values['read-only'],
+          mount: prefix,
+          options: pluginOptions,
+        },
+      );
+    } catch (err) {
+      console.error(err instanceof PluginLoadError ? err.message : `plugin: ${err?.message ?? err}`);
+      process.exit(2);
+    }
+    plugins.args = [
+      ...values.plugin.flatMap((dir) => ['--plugin', dir]),
+      ...values['plugin-opt'].flatMap((opt) => ['--plugin-opt', opt]),
+    ];
+  } else if (values['plugin-opt'].length > 0) {
+    console.error('--plugin-opt without --plugin');
+    process.exit(2);
+  }
+
   const updates = updateCheckDisabled() ? null : createUpdateCheck({ name: 'markdown-explorer', current: APP_VERSION });
 
   const server = createApp({
@@ -167,9 +223,10 @@ async function main() {
     title,
     latestVersion: () => updates?.latest() ?? null,
     onShutdown: () => {
-      console.log('  Stopped from the browser.');
+      say('  Stopped from the browser.');
       shutdown();
     },
+    plugins,
   });
   let address;
   try {
@@ -184,32 +241,38 @@ async function main() {
   const shown = address.family === 'IPv6' ? `[${address.address}]` : address.address;
   const url = `http://${shown}:${address.port}${prefix}/${token ? `?token=${token}` : ''}`;
 
-  console.log(`markdown-explorer serving ${root}`);
-  console.log(`  ${url}`);
-  if (prefix) console.log(`  --prefix: mounted under ${prefix}/, nothing is served outside it`);
-  if (values['serve-all']) console.log('  --serve-all: every file under the root is readable over HTTP');
-  if (values['read-only']) console.log('  --read-only: the editor cannot save');
-  if (values.password !== undefined) console.log('  --password: every request needs a signed-in session');
+  say(`markdown-explorer serving ${root}`);
+  say(`  ${url}`);
+  if (prefix) say(`  --prefix: mounted under ${prefix}/, nothing is served outside it`);
+  if (values['serve-all']) say('  --serve-all: every file under the root is readable over HTTP');
+  if (values['read-only']) say('  --read-only: the editor cannot save');
+  if (values.password !== undefined) say('  --password: every request needs a signed-in session');
   if (values['no-token'] && values.password === undefined) {
-    console.log('  --no-token: anyone who can reach this port, including other users on this machine, can read and write');
+    say('  --no-token: anyone who can reach this port, including other users on this machine, can read and write');
   }
+  for (const p of plugins?.plugins ?? []) say(`  --plugin: ${p.manifest.name} ${p.manifest.version} from ${p.realDir}`);
 
   if (!values['no-open']) openBrowser(url);
 
   // A pipe or a log file gets no notice; the browser footer still shows it.
   updates?.refresh().then((latest) => {
     if (latest && process.stdout.isTTY) {
-      console.log(`\n  markdown-explorer ${latest} is available (running ${APP_VERSION}).`);
-      console.log('  Update with: npm i -g markdown-explorer');
+      say(`\n  markdown-explorer ${latest} is available (running ${APP_VERSION}).`);
+      say('  Update with: npm i -g markdown-explorer');
     }
   });
 
   // Open event streams never end on their own, so server.close alone would wait
-  // for the timeout below every time a page is still connected.
+  // for the timeout below every time a page is still connected. Plugins get
+  // their 3 seconds to deactivate before the process is forced out.
+  let stopping = false;
   function shutdown() {
-    server.close(() => process.exit(0));
+    if (stopping) return;
+    stopping = true;
+    const closed = new Promise((resolve) => server.close(resolve));
     server.closeAllConnections?.();
-    setTimeout(() => process.exit(0), 1000).unref();
+    Promise.all([closed, plugins?.deactivate()]).then(() => process.exit(0));
+    setTimeout(() => process.exit(0), plugins ? 4000 : 1000).unref();
   }
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

@@ -1,0 +1,21 @@
+{
+  "name": "probe",
+  "displayName": "Probe",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "server": "./server.js",
+  "client": "./client.js",
+  "contributes": {
+    "views": [
+      { "id": "probe.early", "container": "dock", "title": "Early", "order": 1 },
+      { "id": "probe.lazy", "container": "dock", "title": "Lazy", "order": 2 },
+      { "id": "probe.broken", "container": "dock", "title": "Broken", "order": 3 },
+      { "id": "probe.none", "container": "dock", "title": "None", "order": 4 },
+      { "id": "probe.side", "container": "right-pane", "title": "Side" }
+    ],
+    "commands": [
+      { "id": "probe.self", "title": "Run during activate" },
+      { "id": "probe.echo", "title": "Echo" }
+    ]
+  }
+}

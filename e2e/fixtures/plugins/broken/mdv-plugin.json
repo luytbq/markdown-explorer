@@ -1,0 +1,8 @@
+{
+  "name": "broken",
+  "displayName": "Broken",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "client": "./client.js",
+  "contributes": { "views": [{ "id": "broken.main", "container": "dock", "title": "Broken plugin", "order": 50 }] }
+}

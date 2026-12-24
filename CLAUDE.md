@@ -31,7 +31,9 @@ npm run vendor:mermaid 11.16.0    # or to a pinned version
 
 A request walks bin/cli.js (flags, port, browser launch) into src/server.js, which takes off the --prefix mount point if there is one, turns away a request without a session when --password is set (auth.js), and then routes to exactly one of: tree.js for the file tree, render.js for a document, write.js for the source of a document and for saving it, watcher.js for the live-reload event stream, or a raw file. Everything that takes a path from the network passes through paths.js first.
 
-The browser side is an ESM module, public/app.js, that fetches JSON and drives three panes, plus public/comments.js, the DOM-free half of review comments. The server never renders a page: it serves public/index.html, and under --password public/login.html, both byte for byte.
+The browser side is an ESM module, public/app.js, that fetches JSON and drives three panes, plus public/comments.js, the DOM-free half of review comments, and public/plugins.js, the dock and the ctx object plugins get.
+
+Plugins (docs/plugin-design.md) load in src/plugins.js before the server listens: manifest, file permissions, activate. A plugin's routes sit under /api/plugin/<name>/, its POSTs wear the write locks (read-only unless the route says writes: false, then Origin, content type, a 64 KiB body), its files are served from /plugin/<name>/ and script-src names /plugin/ only when a plugin is loaded, and its events ride the one /api/events stream as event: plugin frames. The server never renders a page: it serves public/index.html, and under --password public/login.html, both byte for byte.
 
 Reading is GET. The writes are: PUT /api/file saves, POST /api/file creates an empty document, DELETE /api/file removes one, POST /api/folder creates a directory, POST /api/duplicate copies a document within its directory, POST /api/rename renames one within its directory, POST /api/move carries one into another directory. They all share the same locks, in the same order (read-only, Origin, content type, then the path), and nothing else in the program writes. POST /api/login and /api/logout are the two POSTs that are not writes: they touch sessions, never the disk, and stand outside the Origin lock for a reason given in the mdx-password-sessions skill. POST /api/shutdown touches no file either, but it wears every lock a write does, --read-only included, because one cross-site fetch could otherwise end the reader's server; createApp only offers it when its caller passes onShutdown, since the process is the cli's, not the app's.
 
@@ -76,6 +78,8 @@ npm test runs bare `node --test`, with no path argument. Node's discovery treats
 Server-side tests are node:test with no dependencies and run on all three operating systems in CI. Browser tests are Playwright, Linux only, and cover the behaviours node:test cannot reach: scrollspy geometry, live reload with a document that reflows, the drawers, and the phone layout, whose whole mechanism is a media query and would therefore pass at the default 1280px with the feature deleted.
 
 ### CLI flags
+
+With a plugin loaded, stdout is a channel to the program that started mdv: the lines mdv prints and the mdv-plugin: lines of host.notify. bin/cli.js keeps its own reference to stdout's write and sends console.log, info and debug to stderr before any plugin code runs, so a plugin's stray log cannot forge a host line. Print through say(), never console.log, in bin/cli.js.
 
 node:util parseArgs has no --no-<flag> support. --no-open is declared as its own boolean option; declaring open and hoping does not work, it throws at startup.
 

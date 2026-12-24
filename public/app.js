@@ -7,6 +7,7 @@ import {
   replaceComment,
   shortenQuote,
 } from './comments.js';
+import { createPluginPage } from './plugins.js';
 
 const explorerEl = document.getElementById('explorer');
 const outlineEl = document.getElementById('outline');
@@ -76,6 +77,7 @@ const state = {
   viewVersion: null, // content hash of the document as rendered
   commentWrite: null, // path of a comment being written; its change event is ours
   commentMissed: false, // a change arrived during that write and was not shown
+  pluginArgs: [], // the --plugin flags, for the command the offline screen prints
 };
 
 let expanded = new Set();
@@ -94,6 +96,41 @@ const byId = (id) => docEl.querySelector(`[id="${CSS.escape(id)}"]`);
  */
 const BASE = new URL('..', import.meta.url);
 const api = (rel) => new URL(rel, BASE).href;
+
+const pluginPage = createPluginPage({
+  api,
+  mainEl: document.getElementById('main'),
+  contentEl,
+  readOnly: () => state.readOnly,
+  theme: () => currentTheme(),
+  showBanner: (text, actions) => showBanner(text, actions),
+  document: {
+    path: () => state.path,
+    mode: () => state.mode,
+    isDirty: () => isDirty(),
+    isComposing: () => draft !== null,
+    selection() {
+      if (state.mode !== 'view') return null;
+      const selected = readSelection();
+      if (!selected) return null;
+      const start = sourceLinesOf(selected.range.startContainer);
+      const end = sourceLinesOf(selected.last);
+      return { text: selected.text, startLine: start?.line ?? null, endLine: end?.note ?? end?.line ?? null };
+    },
+    async open(rel, { anchor = null } = {}) {
+      if (typeof rel !== 'string' || !mayDiscard()) return false;
+      await loadFile(rel, { targetId: anchor });
+      return state.path === rel;
+    },
+    async save() {
+      if (!state.path) throw new Error('No document is open');
+      if (state.readOnly) throw new Error('markdown-explorer is read-only');
+      if (!isDirty()) return;
+      await save();
+      if (isDirty()) throw new Error('The document could not be saved');
+    },
+  },
+});
 
 // Query-only, so it keeps the mount point it is resolved against. Every route in
 // the app is a query and a hash; the path never moves.
@@ -317,6 +354,7 @@ addEventListener('resize', () => {
 addEventListener('keydown', (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   if (!lightboxEl.hidden) return; // `e` must not open the editor under the overlay
+  if (pluginPage.isFromView(event)) return;
   const el = event.target;
   if (el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
 
@@ -2341,6 +2379,7 @@ function refreshModebar() {
   modeViewBtn.disabled = !state.path;
   modeEditBtn.disabled = !state.path || state.readOnly;
   modeEditBtn.hidden = state.readOnly;
+  pluginPage.documentChanged();
 }
 
 /** Everything that leaves the current buffer behind goes through here first. */
@@ -2673,10 +2712,11 @@ modeViewBtn.addEventListener('click', exitEdit);
 addEventListener('keydown', (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
     event.preventDefault(); // or the browser offers to save the page itself
-    if (state.mode === 'edit') save();
+    if (state.mode === 'edit' && !pluginPage.isFromView(event)) save();
     return;
   }
   if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (pluginPage.isFromView(event)) return;
 
   if (event.key === 'Escape' && state.mode === 'edit') {
     event.preventDefault();
@@ -2797,7 +2837,7 @@ function readSelection() {
       if (part.trim() !== '') last = node;
     },
   });
-  return last && { range, last, quote: shortenQuote(uniqueQuote(range, root) ?? text) };
+  return last && { range, last, text, quote: shortenQuote(uniqueQuote(range, root) ?? text) };
 }
 
 const TEXT_BLOCK = 'p, li, td, th, h1, h2, h3, h4, h5, h6, dt, dd, summary, figcaption';
@@ -2928,6 +2968,7 @@ docEl.addEventListener('contextmenu', (event) => {
 
 addEventListener('keydown', (event) => {
   if (event.key !== 'c' || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (pluginPage.isFromView(event)) return;
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || !lightboxEl.hidden || !canComment()) return;
   const selected = readSelection();
   if (!selected) return;
@@ -2960,6 +3001,7 @@ function cardAtSelection() {
 // jump to its own search bar.
 addEventListener('keydown', (event) => {
   if (event.key.toLowerCase() !== 'k' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+  if (pluginPage.isFromView(event)) return;
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || !lightboxEl.hidden || !canComment()) return;
   const card = cardAtSelection();
   const selected = card ? null : readSelection();
@@ -3036,11 +3078,13 @@ function openComposer(next, rect) {
   composerEl.hidden = false;
   placeNear(composerEl, rect);
   composerText.focus();
+  pluginPage.documentChanged();
 }
 
 function closeComposer() {
   draft = null;
   composerEl.hidden = true;
+  pluginPage.documentChanged();
 }
 
 const mayDropDraft = () => !draftChanged() || confirm('Discard this comment?');
@@ -3350,10 +3394,25 @@ async function deleteComment(card) {
 
 // Live reload -------------------------------------------------------------
 
+/**
+ * The page's one event stream: the open file's changes, and the plugins'
+ * events. With no file open it still runs, for the plugins. Following another
+ * file closes it and opens the next; only a stream that fails tells the
+ * plugins the connection was lost.
+ */
 function connectEvents(rel) {
   state.events?.close();
-  const events = new EventSource(api(`api/events?path=${encodeURIComponent(rel)}`));
+  const events = new EventSource(api(rel === null ? 'api/events' : `api/events?path=${encodeURIComponent(rel)}`));
   state.events = events;
+
+  events.addEventListener('plugin', (event) => {
+    if (state.events !== events) return;
+    try {
+      pluginPage.event(JSON.parse(event.data));
+    } catch {
+      // a malformed frame carries nothing a plugin could use
+    }
+  });
 
   events.onmessage = (event) => {
     const message = JSON.parse(event.data);
@@ -3386,6 +3445,7 @@ function connectEvents(rel) {
 
   events.onerror = () => {
     if (state.events !== events) return;
+    pluginPage.streamFailed();
     state.eventsBroken = true;
     document.documentElement.dataset.live = 'off';
     checkServer();
@@ -3395,6 +3455,7 @@ function connectEvents(rel) {
   // invisible to us, so resync both panes.
   events.onopen = () => {
     document.documentElement.dataset.live = 'on';
+    pluginPage.streamOpened();
     if (!state.eventsBroken) return;
     state.eventsBroken = false;
     loadTree();
@@ -3443,6 +3504,7 @@ function offlineCommand() {
   args.push('--port', location.port || (location.protocol === 'https:' ? '443' : '80'));
   const mount = new URL(BASE).pathname.replace(/\/$/, '');
   if (mount) args.push('--prefix', mount);
+  for (const arg of state.pluginArgs) args.push(shellArg(arg));
   return args.join(' ');
 }
 
@@ -3495,7 +3557,7 @@ async function probeServer() {
   state.etag = null; // a restarted server may hold a different tree under the same etag
   loadTree();
   // onopen sees eventsBroken and resyncs the document or the editor.
-  if (state.path) connectEvents(state.path);
+  connectEvents(state.path ?? null);
 }
 
 shutdownBtn.addEventListener('click', () => {
@@ -3618,6 +3680,8 @@ async function loadConfig() {
         applyTitle();
       }
       if (typeof config.appVersion === 'string') showAppVersion(config.appVersion, config.latestVersion);
+      state.pluginArgs = Array.isArray(config.pluginArgs) ? config.pluginArgs.filter((a) => typeof a === 'string') : [];
+      pluginPage.load(config);
     }
   } catch {
     // the server will be back; the button is only a shortcut to a 403 anyway
@@ -3630,16 +3694,18 @@ async function init() {
   const [tree] = await Promise.all([loadTree(), loadConfig()]);
   const { rel, id } = routeFromUrl();
 
-  if (rel) return loadFile(rel, { push: false, targetId: id });
-
   const readme = tree ? findReadme(tree) : null;
-  if (readme) return loadFile(readme, { push: false });
-
-  showNotice(
-    tree && tree.children.length > 0
-      ? '<p>Pick a file on the left.</p>'
-      : '<p>No markdown files under this directory.</p>',
-  );
+  if (rel) await loadFile(rel, { push: false, targetId: id });
+  else if (readme) await loadFile(readme, { push: false });
+  else {
+    showNotice(
+      tree && tree.children.length > 0
+        ? '<p>Pick a file on the left.</p>'
+        : '<p>No markdown files under this directory.</p>',
+    );
+  }
+  // A document that failed to open opened no stream, and the plugins need one.
+  if (!state.events) connectEvents(null);
 }
 
 init();
