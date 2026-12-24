@@ -2739,9 +2739,33 @@ function walkProse(root, { onText, onCard = () => {} }) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (node) => {
     if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
     if (node.matches('.mdx-comment')) onCard(node);
+    if (isConcealed(node)) return NodeFilter.FILTER_REJECT;
     return node.matches(NOT_PROSE) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
   });
   while (walker.nextNode()) onText(walker.currentNode);
+}
+
+/**
+ * Text a document hides from the reader while leaving it in the DOM. A
+ * selection runs straight through it, so without this a quote would carry
+ * words the reader never saw into the comment, and from there into whatever
+ * the comment is sent to. Only elements the document styled itself are
+ * looked at: a document's <style> is defused at render, so style=, hidden and
+ * <font> are the ways it has left. Text coloured like the background is not
+ * caught; the composer shows the quote before it is saved for that reason.
+ */
+function isConcealed(el) {
+  if (!el.hasAttribute('style') && !el.hasAttribute('hidden') && el.localName !== 'font') return false;
+  const cs = getComputedStyle(el);
+  if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return true;
+  if (Number(cs.opacity) < 0.1 || parseFloat(cs.fontSize) < 4) return true;
+  if (/rgba\([^)]*,\s*0(\.0+)?\)$|^transparent$/.test(cs.color)) return true;
+  if (cs.clipPath !== 'none' || (cs.clip !== 'auto' && cs.position === 'absolute')) return true;
+  const box = el.getBoundingClientRect();
+  if ((box.width < 1 || box.height < 1) && cs.overflow !== 'visible') return true;
+  // #doc clips what it paints, so a box pushed outside it is never seen.
+  const doc = docEl.getBoundingClientRect();
+  return box.right <= doc.left || box.left >= doc.right || box.bottom <= doc.top || box.top >= doc.bottom;
 }
 
 /**

@@ -189,6 +189,22 @@ function defuseRawText(html, escape) {
 }
 
 /**
+ * Tags whose effect reaches past their own element, to the whole page. A
+ * <style> restyles mdv's own buttons, so a document can lay the real stop or
+ * delete confirmation under text that asks for a harmless click. A <meta
+ * http-equiv="refresh"> navigates the page away even though the policy forbids
+ * every script. A <link> pulls a stylesheet or a preload. The policy cannot
+ * stop the first two, so they are shown as written instead of taking effect.
+ * Comments are stepped over: a review comment's text is read from the comment
+ * node, and an escape inside one would show the reader entities.
+ */
+const PAGE_TAG_RE = /<!--[\s\S]*?-->|<\/?(?:style|meta|link)(?=[\s/>])[^>]*>/gi;
+
+function defusePageTags(html, escape) {
+  return html.replace(PAGE_TAG_RE, (m) => (m.startsWith('<!--') ? m : escape(m)));
+}
+
+/**
  * The html block kinds that end only on a closing sequence, mirroring
  * markdown-it's own table. Without the closing sequence markdown-it runs the
  * block to the end of the file and passes it out raw, and the browser then
@@ -270,12 +286,12 @@ function createRenderer() {
   // break markup that opens in one block and closes in another. A comment node
   // can sit anywhere, so the lines travel in one just ahead of it.
   md.renderer.rules.html_block = (tokens, idx) =>
-    `<!--mdx-lines ${JSON.stringify(tokens[idx].meta)}-->${defuseRawText(tokens[idx].content, md.utils.escapeHtml)}`;
+    `<!--mdx-lines ${JSON.stringify(tokens[idx].meta)}-->${defuseRawText(defusePageTags(tokens[idx].content, md.utils.escapeHtml), md.utils.escapeHtml)}`;
 
   // Inline html is one tag per token, so whether a raw-text tag is closed later
   // in the paragraph cannot be seen from here; it is always shown as written.
   md.renderer.rules.html_inline = (tokens, idx) => {
-    const { content } = tokens[idx];
+    const content = defusePageTags(tokens[idx].content, md.utils.escapeHtml);
     return RAW_TAG_RE.test(content) ? md.utils.escapeHtml(content) : content;
   };
 

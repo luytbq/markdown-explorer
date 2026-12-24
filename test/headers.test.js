@@ -26,6 +26,8 @@ async function start(opts = {}) {
   await fs.writeFile(path.join(root, 'doc.pdf'), '%PDF-1.4\n');
   await fs.writeFile(path.join(root, 'page.html'), '<script>1</script>');
   await fs.writeFile(path.join(root, 'notes.txt'), 'plain');
+  await fs.writeFile(path.join(root, 'evil.js'), 'window.pwned = 1');
+  await fs.symlink('evil.js', path.join(root, 'logo.png'));
   clearTreeCache();
   const server = createApp({ root, ...opts });
   const { port } = await listen(server, { port: 0, host: '127.0.0.1' });
@@ -55,10 +57,23 @@ test('the page allows its own inline script by hash and no other inline script',
     for (const hash of await inlineScriptHashes('index.html')) assert.ok(scripts.includes(hash), hash);
     assert.ok(!scripts.includes("'unsafe-inline'"));
     assert.ok(!scripts.includes("'unsafe-eval'"));
+    // 'self' would trust /files too, which an iframe srcdoc can load a script from.
+    assert.ok(!scripts.includes("'self'"));
+    assert.ok(scripts.some((s) => /^http:\/\/127\.0\.0\.1:\d+\/static\/$/.test(s)), scripts.join(' '));
     assert.deepEqual(csp.get('frame-src'), ["'none'"]);
     assert.deepEqual(csp.get('object-src'), ["'none'"]);
     assert.deepEqual(csp.get('frame-ancestors'), ["'none'"]);
     assert.deepEqual(csp.get('connect-src'), ["'self'"]);
+  } finally {
+    await stop();
+  }
+});
+
+test('under --prefix the script source names the mounted static folder', async () => {
+  const { get, stop } = await start({ prefix: 'docs' });
+  try {
+    const scripts = directives((await get('/docs/')).headers.get('content-security-policy')).get('script-src');
+    assert.ok(scripts.some((s) => /^http:\/\/127\.0\.0\.1:\d+\/docs\/static\/$/.test(s)), scripts.join(' '));
   } finally {
     await stop();
   }
@@ -114,6 +129,28 @@ test('under --serve-all an html file is a sandboxed download and a txt file stay
     const txt = await get('/files/notes.txt');
     assert.equal(txt.headers.get('content-security-policy'), 'sandbox');
     assert.equal(txt.headers.get('content-disposition'), null);
+  } finally {
+    await stop();
+  }
+});
+
+test('an image name that is a symlink to a script is refused without --serve-all', async () => {
+  const { get, stop } = await start();
+  try {
+    const res = await get('/files/logo.png');
+    assert.equal(res.status, 403);
+  } finally {
+    await stop();
+  }
+});
+
+test('under --serve-all a script is sent as octet-stream, which no script tag will run', async () => {
+  const { get, stop } = await start({ serveAll: true });
+  try {
+    const res = await get('/files/evil.js');
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
   } finally {
     await stop();
   }

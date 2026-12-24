@@ -52,24 +52,39 @@ const mimeFor = (file) => MIME[path.extname(file).toLowerCase()] ?? 'application
  * right the page has: saving, deleting, shutting the server down. The policy
  * is what stops that, not a sanitiser, so real documents keep rendering.
  *
- * script-src lists the page's own inline scripts by hash, computed from the
- * bytes on disk, so editing one cannot leave the policy stale. login.html
- * cannot move its scripts into /static: it is served in place of every page
- * to a reader without a session, and /static sits behind the sign-in.
+ * script-src names the app's own script folder, not 'self'. 'self' trusts
+ * every url on the origin, /files included, and an iframe srcdoc in a document
+ * inherits the page's policy while frame-src does not stop it: under 'self' it
+ * could load a .js out of the served directory and run it here. The page's
+ * inline scripts are listed by hash, computed from the bytes on disk, so
+ * editing one cannot leave the policy stale. login.html cannot move its
+ * scripts into /static: it is served in place of every page to a reader
+ * without a session, and /static sits behind the sign-in.
  *
  * frame-src and object-src are 'none' so a document cannot pull an svg or a
  * page from /files into a frame, where its scripts would run on this origin.
  * frame-ancestors 'none' keeps another site from framing the app and steering
  * the reader's clicks.
  */
-function pageCsp(file) {
+function inlineScriptHashes(file) {
   const html = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8');
-  const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+  return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
     ([, body]) => `'sha256-${crypto.createHash('sha256').update(body, 'utf8').digest('base64')}'`,
   );
+}
+
+const PAGE_SCRIPT_HASHES = { 'index.html': inlineScriptHashes('index.html'), 'login.html': inlineScriptHashes('login.html') };
+
+/**
+ * The origin in the source list comes from the request's Host, which
+ * hostAllowed has vetted by then. A source with the http scheme also matches
+ * https, so a page behind a TLS-terminating proxy still loads its scripts.
+ */
+function pageCsp(file, req, mount) {
+  const scripts = `http://${req.headers.host}${mount}/static/`;
   return [
     "default-src 'self'",
-    `script-src 'self' ${hashes.join(' ')}`.trim(),
+    `script-src ${scripts} ${PAGE_SCRIPT_HASHES[file].join(' ')}`.trim(),
     // mermaid writes <style> into every diagram it draws.
     "style-src 'self' 'unsafe-inline'",
     // Documents link remote images; refusing them would break real documents.
@@ -84,7 +99,6 @@ function pageCsp(file) {
   ].join('; ');
 }
 
-const PAGE_CSP = { 'index.html': pageCsp('index.html'), 'login.html': pageCsp('login.html') };
 
 /** Served under /files, these render inline; anything else is a download. */
 const INLINE_EXT = new Set([...IMAGE_EXT, '.pdf', '.txt']);
@@ -100,6 +114,10 @@ function assetHeaders(file) {
   const ext = path.extname(file).toLowerCase();
   const headers = ext === '.pdf' ? {} : { 'Content-Security-Policy': 'sandbox' };
   if (!INLINE_EXT.has(ext)) {
+    // A download never needs its real type, and with nosniff a script or a
+    // stylesheet tag refuses octet-stream, so a .js or .css under /files can
+    // never be pulled into a page as code.
+    headers['Content-Type'] = 'application/octet-stream';
     headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`;
   }
   return headers;
@@ -654,7 +672,11 @@ export function createApp({
 
   async function handleAsset(res, relPosix) {
     const abs = await safeResolve(root, relPosix);
-    if (!serveAll && !IMAGE_EXT.has(path.extname(relPosix).toLowerCase())) {
+    // Judged on the file the link lands on as well as the name asked for: a
+    // logo.png that is a symlink to a .js would otherwise pass as an image and
+    // be served as the script it really is.
+    const isImage = IMAGE_EXT.has(path.extname(relPosix).toLowerCase()) && IMAGE_EXT.has(path.extname(abs).toLowerCase());
+    if (!serveAll && !isImage) {
       return sendText(res, 403, 'Only images are served. Restart with --serve-all to allow every file.');
     }
     await serveStatic(res, abs, 200, assetHeaders(abs));
@@ -762,7 +784,7 @@ export function createApp({
           // ?path= and anchor the reader arrived with are still there once the
           // sign-in reloads it.
           return await serveStatic(res, path.join(PUBLIC_DIR, 'login.html'), 401, {
-            'Content-Security-Policy': PAGE_CSP['login.html'],
+            'Content-Security-Policy': pageCsp('login.html', req, mount),
           });
         }
         return sendText(res, 401, 'Sign in required');
@@ -807,7 +829,7 @@ export function createApp({
 
       if (pathname === '/' || pathname === '/index.html') {
         return await serveStatic(res, path.join(PUBLIC_DIR, 'index.html'), 200, {
-          'Content-Security-Policy': PAGE_CSP['index.html'],
+          'Content-Security-Policy': pageCsp('index.html', req, mount),
         });
       }
 

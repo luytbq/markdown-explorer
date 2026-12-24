@@ -267,14 +267,14 @@ for (const tag of RAW_TEXT_TAGS) {
 }
 
 test('a raw-text tag inside an html block is escaped only when the block leaves it open', () => {
-  const { html } = renderMarkdown('<div>\n<title> x\n<style>p{}</style>\n</div>\n\nAfter.\n', 'a.md');
-  assert.match(html, /<div>\n&lt;title&gt; x\n<style>p\{\}<\/style>\n<\/div>/);
+  const { html } = renderMarkdown('<div>\n<title> x\n<xmp>p{}</xmp>\n</div>\n\nAfter.\n', 'a.md');
+  assert.match(html, /<div>\n&lt;title&gt; x\n<xmp>p\{\}<\/xmp>\n<\/div>/);
   assert.match(html, /<p data-line="5" data-line-end="6">After\.<\/p>/);
 });
 
-test('a closed style or script block still works', () => {
+test('a closed script block is passed through for the page policy to refuse, a closed style block is shown as text', () => {
   const { html } = renderMarkdown('<style>\np { color: red }\n</style>\n\n<script>let a = 1;</script>\n\nAfter.\n', 'a.md');
-  assert.match(html, /<style>\np \{ color: red \}\n<\/style>/);
+  assert.match(html, /&lt;style&gt;\np \{ color: red \}\n&lt;\/style&gt;/);
   assert.match(html, /<script>let a = 1;<\/script>/);
 });
 
@@ -305,4 +305,29 @@ test('ordinary inline and block html is untouched', () => {
   assert.match(html, /a<br>b <span class="k">c<\/span> <img src="https:\/\/x\/y\.png">/);
   assert.match(html, /<details><summary>s<\/summary>/);
   assert.match(html, /<\/details>/);
+});
+
+test('a style block is shown as written, never applied to the page', () => {
+  const { html } = renderMarkdown('<style>#shutdown { opacity: 0 }</style>\n\ntext\n', 'a.md');
+  assert.ok(!/<style/i.test(html), html);
+  assert.ok(html.includes('&lt;style&gt;'), html);
+});
+
+test('a style tag inside inline svg or a paragraph is defused too', () => {
+  const { html } = renderMarkdown('<svg><style>a{}</style></svg>\n\nword <STYLE >b{}</STYLE> word\n', 'a.md');
+  assert.ok(!/<style/i.test(html), html);
+});
+
+test('a meta refresh and a link tag are shown as written', () => {
+  const { html } = renderMarkdown(
+    '<meta http-equiv="refresh" content="0;url=http://evil.example/">\n\n<link rel="stylesheet" href="x.css">\n',
+    'a.md',
+  );
+  assert.ok(!/<meta/i.test(html), html);
+  assert.ok(!/<link/i.test(html), html);
+});
+
+test('a review comment that quotes a style tag keeps its text untouched', () => {
+  const { html } = renderMarkdown('text\n\n<!-- [markdown-explorer-comment] on "<style>": why -->\n', 'a.md');
+  assert.ok(html.includes('<!-- [markdown-explorer-comment] on "<style>": why -->'), html);
 });

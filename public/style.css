@@ -950,6 +950,14 @@ body > #ctx-menu button:focus-visible {
 
 /* Document ------------------------------------------------------------- */
 
+/* A document's own html can still set style= on its elements. Paint
+   containment makes the document the box a position: fixed element inside it
+   is placed against and clipped to, so nothing it draws can sit over mdv's
+   buttons and take a click meant for something else. */
+#doc {
+  contain: paint;
+}
+
 .markdown-body {
   padding: 40px 32px 60vh;
   /* A bare url is one unbreakable word, and on a phone one of those is wider than
