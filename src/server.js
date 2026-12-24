@@ -5,7 +5,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createAuth } from './auth.js';
+import { createAuth, createTokenAuth } from './auth.js';
 import { PathError, safeResolve, toNative, toPosix } from './paths.js';
 import { MARKDOWN_RE, renderMarkdown } from './render.js';
 import { searchContents } from './search.js';
@@ -229,6 +229,8 @@ export function createApp({
   readOnly = false,
   prefix = '',
   password = null,
+  // The access token of a server without a password: see createTokenAuth.
+  token = null,
   title = null,
   latestVersion = () => null,
   // The process belongs to whoever called createApp, so stopping it is theirs too.
@@ -239,6 +241,7 @@ export function createApp({
   const watcher = new Watcher({ onChange: clearTreeCache });
   const mount = normalizePrefix(prefix);
   const auth = password === null || password === undefined ? null : createAuth({ password, mount });
+  const tokenAuth = auth || token === null || token === undefined ? null : createTokenAuth({ token, mount });
 
   async function handleTree(req, res) {
     const { json, etag } = await getTree(root);
@@ -788,6 +791,25 @@ export function createApp({
           });
         }
         return sendText(res, 401, 'Sign in required');
+      }
+
+      if (tokenAuth && !tokenAuth.authenticated(req)) {
+        const candidate = url.searchParams.get('token');
+        const isPage = (req.method === 'GET' || req.method === 'HEAD') && (pathname === '/' || pathname === '/index.html');
+        const cookie = isPage && candidate !== null ? tokenAuth.exchange(req, candidate) : null;
+        if (cookie) {
+          // Back to the same page without the token, so it never sits in the
+          // address bar, in history, or in a Referer the document's links send.
+          url.searchParams.delete('token');
+          res.writeHead(302, {
+            'Set-Cookie': cookie,
+            Location: `${mount}${pathname}${url.search}`,
+            'Cache-Control': 'no-store',
+            'Referrer-Policy': 'no-referrer',
+          });
+          return res.end();
+        }
+        return sendText(res, 401, 'Open the link markdown-explorer printed when it started: it carries the access token.');
       }
 
       if (auth && req.method === 'POST' && pathname === '/api/logout') return await handleLogout(req, res);

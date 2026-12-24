@@ -195,13 +195,29 @@ function defuseRawText(html, escape) {
  * http-equiv="refresh"> navigates the page away even though the policy forbids
  * every script. A <link> pulls a stylesheet or a preload. The policy cannot
  * stop the first two, so they are shown as written instead of taking effect.
+ *
+ * Any element can do the same through the top layer, which sits above every
+ * z-index and outside #doc's paint containment: popover, opened without a
+ * script by popovertarget, a hover through interestfor, or a dialog's
+ * showModal through command and commandfor. A tag carrying one of those
+ * attributes is shown as written too.
+ *
  * Comments are stepped over: a review comment's text is read from the comment
- * node, and an escape inside one would show the reader entities.
+ * node, and an escape inside one would show the reader entities. Quoted
+ * attribute values are matched whole, so a > inside one neither ends the tag
+ * early nor hides an attribute after it.
  */
-const PAGE_TAG_RE = /<!--[\s\S]*?-->|<\/?(?:style|meta|link)(?=[\s/>])[^>]*>/gi;
+const TAG_RE = /<!--[\s\S]*?-->|<\/?([a-z][^\s/>]*)(?:"[^"]*"|'[^']*'|[^'">])*>/gi;
+const PAGE_TAGS = new Set(['style', 'meta', 'link']);
+const TOP_LAYER_ATTR_RE = /[\s"'](?:popover|popovertarget|popovertargetaction|interestfor|commandfor|command)(?=[\s=/>]|$)/i;
 
 function defusePageTags(html, escape) {
-  return html.replace(PAGE_TAG_RE, (m) => (m.startsWith('<!--') ? m : escape(m)));
+  return html.replace(TAG_RE, (m, name) => {
+    if (m.startsWith('<!--')) return m;
+    if (PAGE_TAGS.has(name.toLowerCase())) return escape(m);
+    const attrs = m.replace(/"[^"]*"|'[^']*'/g, '""');
+    return TOP_LAYER_ATTR_RE.test(attrs) ? escape(m) : m;
+  });
 }
 
 /**

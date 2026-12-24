@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 
+import { TOKEN_RE } from '../src/auth.js';
 import { resolveRoot } from '../src/paths.js';
 import { APP_VERSION, createApp, listen, normalizePrefix } from '../src/server.js';
 import { createUpdateCheck, updateCheckDisabled } from '../src/update.js';
@@ -22,6 +24,7 @@ const USAGE = `
     --serve-all       serve every file under the root, not only images
     --read-only       browse only; disable saving from the editor
     --password <p>    require this password to sign in
+    --no-token        serve without the access token in the printed link
     --title <t>       name shown in the browser tab (default markdown-explorer)
     --no-open         do not launch a browser
     -v, --version     print the version
@@ -66,6 +69,7 @@ async function main() {
         'serve-all': { type: 'boolean', default: false },
         'read-only': { type: 'boolean', default: false },
         password: { type: 'string' },
+        'no-token': { type: 'boolean', default: false },
         title: { type: 'string' },
         // parseArgs has no --no-<flag> support, so the negation is its own option.
         'no-open': { type: 'boolean', default: false },
@@ -118,6 +122,19 @@ async function main() {
     );
   }
 
+  // Without a password, the printed link carries a token that every request
+  // must have, so another user on this machine cannot use the loopback port.
+  // A host that restarts mdv sets MDV_TOKEN to keep one token, and so the tabs
+  // it opened, across restarts.
+  let token = null;
+  if (values.password === undefined && !values['no-token']) {
+    token = process.env.MDV_TOKEN || crypto.randomBytes(24).toString('base64url');
+    if (!TOKEN_RE.test(token)) {
+      console.error('MDV_TOKEN must be 16 to 256 of A-Z a-z 0-9 _ -');
+      process.exit(2);
+    }
+  }
+
   const title = values.title?.trim();
   if (title === '') {
     console.error('--title must not be empty');
@@ -146,6 +163,7 @@ async function main() {
     readOnly: values['read-only'],
     prefix,
     password: values.password,
+    token,
     title,
     latestVersion: () => updates?.latest() ?? null,
     onShutdown: () => {
@@ -164,7 +182,7 @@ async function main() {
   }
 
   const shown = address.family === 'IPv6' ? `[${address.address}]` : address.address;
-  const url = `http://${shown}:${address.port}${prefix}/`;
+  const url = `http://${shown}:${address.port}${prefix}/${token ? `?token=${token}` : ''}`;
 
   console.log(`markdown-explorer serving ${root}`);
   console.log(`  ${url}`);
@@ -172,6 +190,9 @@ async function main() {
   if (values['serve-all']) console.log('  --serve-all: every file under the root is readable over HTTP');
   if (values['read-only']) console.log('  --read-only: the editor cannot save');
   if (values.password !== undefined) console.log('  --password: every request needs a signed-in session');
+  if (values['no-token'] && values.password === undefined) {
+    console.log('  --no-token: anyone who can reach this port, including other users on this machine, can read and write');
+  }
 
   if (!values['no-open']) openBrowser(url);
 

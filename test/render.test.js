@@ -331,3 +331,26 @@ test('a review comment that quotes a style tag keeps its text untouched', () => 
   const { html } = renderMarkdown('text\n\n<!-- [markdown-explorer-comment] on "<style>": why -->\n', 'a.md');
   assert.ok(html.includes('<!-- [markdown-explorer-comment] on "<style>": why -->'), html);
 });
+
+test('a tag that reaches the top layer is shown as written, in a block or inline', () => {
+  for (const src of [
+    '<div popover id="x">over everything</div>\n',
+    'see <button popovertarget="x">this</button> here\n',
+    'hover <a href="#" interestfor="x">me</a>\n',
+    '<button command="show-modal" commandfor="d">open</button>\n',
+    '<div POPOVER=manual>upper case</div>\n',
+  ]) {
+    const { html } = renderMarkdown(src, 'a.md');
+    assert.ok(!/<(div|button|a)\b[^>]*\b(popover|popovertarget|interestfor|command|commandfor)\b/i.test(html), html);
+  }
+});
+
+test('a > inside a quoted value neither ends the tag nor hides a popover after it', () => {
+  const { html } = renderMarkdown('<div title="a>b" popover>z</div>\n', 'a.md');
+  assert.ok(!/<div\b/.test(html), html);
+});
+
+test('an attribute or value that only contains the word popover is left alone', () => {
+  const { html } = renderMarkdown('<p data-popover="1" title="popover">ok</p>\n', 'a.md');
+  assert.ok(html.includes('<p data-popover="1" title="popover">ok</p>'), html);
+});

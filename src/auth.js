@@ -16,6 +16,8 @@ const LIMITS = [
 ];
 const LONGEST_WINDOW_MS = Math.max(...LIMITS.map((l) => l.windowMs));
 
+export const TOKEN_RE = /^[A-Za-z0-9_-]{16,256}$/;
+
 const digest = (text) => crypto.createHash('sha256').update(text, 'utf8').digest();
 
 function readCookie(req, name) {
@@ -110,4 +112,37 @@ export function createAuth({ password, mount = '', now = Date.now }) {
   }
 
   return { authenticated, attempt, logout };
+}
+
+/**
+ * Access by the token in the url the server printed, for a server without a
+ * password. Every user on the machine can reach a loopback port, and a client
+ * that is not a browser sets Origin and Content-Type to whatever it likes, so
+ * those locks keep out other web pages and nobody else. The token is what the
+ * user running the server has and another user on the machine does not.
+ *
+ * The page asked for with ?token= gets the token back as a cookie, so the rest
+ * of the app, its fetches and its event stream, never carries it in a url.
+ */
+export function createTokenAuth({ token, mount = '' }) {
+  // It goes into a Set-Cookie header as it is, so only url-safe characters.
+  if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw new Error('A token must be 16 or more of A-Z a-z 0-9 _ -');
+  const expected = digest(token);
+  const cookieName = (req) => `mdx-token-${req.socket.localPort}`;
+  const matches = (candidate) => crypto.timingSafeEqual(digest(candidate), expected);
+
+  function authenticated(req) {
+    const value = readCookie(req, cookieName(req));
+    return value !== null && matches(value);
+  }
+
+  /** A Set-Cookie value for the right token, null for a wrong one. */
+  function exchange(req, candidate) {
+    if (!matches(candidate)) return null;
+    // No Max-Age: the cookie ends with the browser session, and a host that keeps
+    // one token across restarts keeps the tab it opened working.
+    return `${cookieName(req)}=${token}; Path=${mount}/; HttpOnly; SameSite=Lax`;
+  }
+
+  return { authenticated, exchange };
 }

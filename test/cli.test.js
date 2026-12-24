@@ -9,13 +9,13 @@ import { fileURLToPath } from 'node:url';
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'cli.js');
 
-function run(args, { waitFor, timeout = 8000 } = {}) {
+function run(args, { waitFor, timeout = 8000, env = {} } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [CLI, ...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
       // Make sure a stray BROWSER never launches anything during tests, and that
       // no run reaches out to the npm registry.
-      env: { ...process.env, BROWSER: '', MDV_NO_UPDATE_CHECK: '1' },
+      env: { ...process.env, BROWSER: '', MDV_NO_UPDATE_CHECK: '1', ...env },
     });
 
     let stdout = '';
@@ -58,7 +58,7 @@ test('--version and -v print the package version and exit without serving', asyn
 test('--help exits cleanly and documents the flags', async () => {
   const { stdout, code } = await run(['--help']);
   assert.equal(code, 0);
-  for (const flag of ['--port', '--host', '--allow-host', '--prefix', '--serve-all', '--password', '--no-open']) {
+  for (const flag of ['--port', '--host', '--allow-host', '--prefix', '--serve-all', '--password', '--no-token', '--no-open']) {
     assert.ok(stdout.includes(flag), `help should mention ${flag}`);
   }
 });
@@ -100,7 +100,7 @@ test('--prefix moves the url it prints and opens', async (t) => {
   const { stdout } = await run([dir, '--no-open', '--port', '0', '--prefix', 'docs/site/'], {
     waitFor: /--prefix/,
   });
-  assert.match(stdout, /http:\/\/127\.0\.0\.1:\d+\/docs\/site\/$/m);
+  assert.match(stdout, /http:\/\/127\.0\.0\.1:\d+\/docs\/site\/\?token=[\w-]{32}$/m);
 });
 
 test('--password announces itself, and an empty one is refused before anything starts', async (t) => {
@@ -188,4 +188,33 @@ test('binding a non-loopback host warns', async (t) => {
     waitFor: /http:\/\/0\.0\.0\.0:\d+\//,
   });
   assert.match(stderr, /exposes the contents of this directory/);
+});
+
+test('the printed link carries a fresh token, MDV_TOKEN keeps one, and --password or --no-token drop it', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  await fs.writeFile(path.join(dir, 'a.md'), '# a\n');
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const url = /http:\/\/127\.0\.0\.1:\d+\/\S*/;
+
+  const first = (await run([dir, '--no-open', '--port', '0'], { waitFor: url })).stdout.match(url)[0];
+  const second = (await run([dir, '--no-open', '--port', '0'], { waitFor: url })).stdout.match(url)[0];
+  assert.match(first, /\/\?token=[\w-]{32}$/);
+  assert.notEqual(first.split('token=')[1], second.split('token=')[1]);
+
+  const kept = (await run([dir, '--no-open', '--port', '0'], { waitFor: url, env: { MDV_TOKEN: 'k'.repeat(20) } })).stdout;
+  assert.match(kept, /\/\?token=k{20}$/m);
+
+  const signed = await run([dir, '--no-open', '--port', '0', '--password', 'a long passphrase'], { waitFor: /--password/ });
+  assert.doesNotMatch(signed.stdout, /token=/);
+  const open = await run([dir, '--no-open', '--port', '0', '--no-token'], { waitFor: /--no-token/ });
+  assert.doesNotMatch(open.stdout, /token=/);
+  assert.match(open.stdout, /other users on this machine/);
+});
+
+test('a malformed MDV_TOKEN is refused before anything starts', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const { code, stderr } = await run([dir, '--no-open', '--port', '0'], { env: { MDV_TOKEN: 'short' } });
+  assert.equal(code, 2);
+  assert.match(stderr, /MDV_TOKEN/);
 });

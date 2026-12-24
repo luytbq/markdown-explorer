@@ -193,7 +193,9 @@ signOutBtn.addEventListener('click', async () => {
  */
 function sessionEnded() {
   if (!isDirty()) return location.reload();
-  showBanner('Your session has ended. Sign in again in another tab, then save.');
+  // Behind a password the session lapsed; with a token the server was restarted
+  // with a new one, and only the link it printed brings the cookie back.
+  showBanner('Your session has ended. Sign in again, or open the link markdown-explorer printed, in another tab, then save.');
 }
 
 // Side drawers ------------------------------------------------------------

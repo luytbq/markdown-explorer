@@ -405,7 +405,7 @@ Ranh giới bảo mật nằm ở ba chỗ: ai quyết định nạp plugin, ai 
 | Trang web lạ mở cùng trình duyệt | Gửi request tới 127.0.0.1:\<cổng\>, hoặc DNS rebinding |
 | Nội dung markdown độc hại | File trong thư mục mdv phục vụ: tài liệu đối tác, file tải về, câu trả lời của Claude có trích nội dung lạ |
 | Người cùng mạng | Khi mdv bind địa chỉ không phải loopback, hoặc đứng sau tunnel với --allow-host |
-| User khác trên cùng máy | Khi ghi được vào thư mục plugin hay thư mục cha của nó |
+| User khác trên cùng máy | Kết nối tới cổng loopback, như mọi user trên máy; ghi vào thư mục plugin hay thư mục cha của nó khi quyền cho phép; tạo trước thư mục dùng chung dưới /tmp |
 | Process khác của cùng user | Không phòng được: nó đã có mọi quyền mdv có |
 
 Tài sản giá trị nhất mà plugin Claude thêm vào là quyền gửi prompt vào Claude Code dưới danh nghĩa user. Claude chạy được lệnh shell, nên ai gửi được prompt là điều khiển được máy.
@@ -436,7 +436,7 @@ Các điều kiện này chặn cấu hình nhầm (ví dụ chạy mdv qua tunn
 Route POST mang đủ khoá của lệnh ghi file, cùng thứ tự với handleWrite:
 
 1. Host, chặn DNS rebinding.
-2. Phiên đăng nhập khi có --password.
+2. Phiên đăng nhập khi có --password; không có --password thì cookie đổi từ token trong liên kết mdv in ra (đã có trong mã, xem dưới).
 3. --read-only: từ chối, trừ route khai writes: false.
 4. Origin phải là của chính trang, thiếu Origin thì từ chối. Chặn CSRF.
 5. Content-Type application/json. Form HTML không gửi được kiểu này.
@@ -444,15 +444,15 @@ Route POST mang đủ khoá của lệnh ghi file, cùng thứ tự với handle
 
 Route GET mang khoá Host và mật khẩu như mọi GET của mdv, và không được gây tác dụng phụ.
 
-Không dùng token bí mật: trang lạ khác origin đã bị khoá Origin chặn, còn script chạy trong trang đọc được token như app.js đọc. Chỗ phải đóng là chặn script lạ chạy trong trang.
+Khoá Origin và Content-Type chỉ chặn được trình duyệt. User khác trên máy dùng curl đặt được cả hai header, nên cái chặn họ là token: không có --password thì mdv sinh một token mỗi lần chạy, in nó trong liên kết, trang đổi nó lấy cookie HttpOnly, và mọi request thiếu cookie nhận 401. Host chạy lại mdv (như dock) đặt MDV_TOKEN để giữ một token, nên tab đang mở vẫn dùng được. Plugin không cần token riêng: route của plugin đi sau cùng cổng kiểm tra cookie đó. Script chạy trong trang thì dùng được cookie như app.js, nên chỗ phải đóng với nó vẫn là chặn script lạ chạy trong trang.
 
 ### Tài liệu tác động lên trang (đã đóng)
 
-Đã đóng trong mã ở các commit 07221c9 và 3b2ef55, trước khi có plugin:
+Đã đóng trong mã, trước khi có plugin:
 
 1. Content-Security-Policy của trang chỉ cho script từ \<mount\>/static/ và script inline của chính trang (theo hash). Không dùng 'self', vì 'self' tin cả /files và một iframe srcdoc trong tài liệu kế thừa policy của trang mà frame-src không chặn. Frame và object bị cấm, trang không cho nhúng vào frame.
 2. Ba thẻ tác động lên cả trang được hiện dưới dạng chữ: style (đổi giao diện nút của mdv), meta (refresh đưa trang đi nơi khác), link.
-3. #doc có contain: paint: phần tử fixed trong tài liệu không thoát khỏi khung, không phủ được nút bên ngoài.
+3. #doc có contain: paint: phần tử fixed trong tài liệu không thoát khỏi khung, không phủ được nút bên ngoài. Thẻ mang thuộc tính đưa phần tử lên top layer (popover, popovertarget, interestfor, command, commandfor) cũng hiện dưới dạng chữ, vì top layer nằm trên mọi z-index và ngoài contain: paint.
 4. Chữ tài liệu tự ẩn bằng style= (cỡ 0, trong suốt, đẩy ra ngoài khung) không vào quote của comment và không vào ctx.document.selection().
 5. File từ /files mang Content-Security-Policy sandbox, trừ PDF. Tên ảnh là symlink tới loại file khác bị từ chối khi không có --serve-all. Dưới --serve-all, file không phải ảnh, PDF hay .txt được gửi dạng tải về với kiểu application/octet-stream. Mọi response có nosniff.
 
@@ -468,9 +468,10 @@ Rủi ro còn lại: tài liệu vẫn dùng được HTML thường và style= 
 
 ### Đặt ở đâu và host nạp thế nào
 
-1. Plugin nằm trong mod dock, thư mục mdv-plugin/ gồm mdv-plugin.json, server.js, client.js. Dock tìm thư mục mod qua $.plugin.root của engine.
-2. Trước khi spawn mdv, dock chạy mdv --plugin-api. Có apiVersion 1 trong kết quả thì truyền --plugin \<thư mục\> --plugin-opt claude.status=\<đường dẫn file trạng thái\>. Không có thì chạy như hiện nay, chỉ có nút gửi trong CLI.
-3. mdv thoát mã 2 với dòng stderr bắt đầu bằng "plugin claude: ": dock chạy lại mdv không có --plugin và hiện lý do trên tab MDV. Người dùng mất nút trên web, không mất mdv.
+1. Dock chạy mdv với MDV_TOKEN cố định suốt phiên (đã có trong mã), nên mdv chạy lại không làm trang mất quyền và không làm dock mất liên lạc với trang.
+2. Plugin nằm trong mod dock, thư mục mdv-plugin/ gồm mdv-plugin.json, server.js, client.js. Dock tìm thư mục mod qua $.plugin.root của engine.
+3. Trước khi spawn mdv, dock chạy mdv --plugin-api. Có apiVersion 1 trong kết quả thì truyền --plugin \<thư mục\> --plugin-opt claude.status=\<đường dẫn file trạng thái\>. Không có thì chạy như hiện nay, chỉ có nút gửi trong CLI.
+4. mdv thoát mã 2 với dòng stderr bắt đầu bằng "plugin claude: ": dock chạy lại mdv không có --plugin và hiện lý do trên tab MDV. Người dùng mất nút trên web, không mất mdv.
 
 ### Trạng thái phiên và nguồn của từng trạng thái
 
@@ -539,7 +540,7 @@ sequenceDiagram
 6. prompt.submit được gọi với asUser và không có wait: false, nên kể cả khi lọt khoá, prompt chờ tới khi phiên rảnh chứ không chen vào lượt đang chạy. Dock chờ kết quả của submit: kết quả có drop (hook từ chối, giới hạn của host) thì result là dropped kèm lý do.
 7. send-comments chỉ xoá comment khỏi file sau khi submit được nhận. Bị drop thì comment còn nguyên trong file.
 8. stop gọi $.turn.abort({ turnId }) với turnId lấy từ turn.start của vòng lặp chính.
-9. File trạng thái: đường dẫn do dock chọn và truyền qua --plugin-opt claude.status. Dock đặt nó trong thư mục .orig của phiên, thư mục bắt đầu bằng dấu chấm nên không hiện trong cây và không đánh thức watcher. Nội dung: { updatedAt, hostPid, state, turnStartedAt, pendingComments, lastReply, lastRequest: { id, type, result, reason } }. Dock ghi lại mỗi 2 giây kể cả khi không có gì đổi (để updatedAt làm nhịp sống), ghi file tạm rồi đổi tên vì $.fs.write của engine không ghi nguyên tử còn $.fs.rename thì có. Ngay lần đầu (state Rảnh, pendingComments 0) cũng ghi.
+9. File trạng thái: đường dẫn do dock chọn và truyền qua --plugin-opt claude.status. Dock đặt nó trong thư mục .orig của phiên, thư mục bắt đầu bằng dấu chấm nên không hiện trong cây và không đánh thức watcher. Thư mục phiên nằm cạnh file transcript, chỉ user ghi được; không đặt dưới /tmp, nơi user khác tạo trước được thư mục cha rồi tráo file trạng thái hay bản gốc .orig. Nội dung: { updatedAt, hostPid, state, turnStartedAt, pendingComments, lastReply, lastRequest: { id, type, result, reason } }. Dock ghi lại mỗi 2 giây kể cả khi không có gì đổi (để updatedAt làm nhịp sống), ghi file tạm rồi đổi tên vì $.fs.write của engine không ghi nguyên tử còn $.fs.rename thì có. Ngay lần đầu (state Rảnh, pendingComments 0) cũng ghi.
 10. lastReply là đường dẫn tương đối trong thư mục gốc của mdv. Ngoài gốc thì dock để null và tab không hiện liên kết.
 
 ### Điều kiện đã có ở dock

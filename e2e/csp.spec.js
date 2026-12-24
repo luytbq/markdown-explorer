@@ -90,6 +90,34 @@ test('a fixed element in a document cannot cover a button outside it', async ({ 
   expect(hit).toBe('theme');
 });
 
+test('a document cannot put anything in the top layer over the page', async ({ page }) => {
+  await fs.writeFile(
+    path.join(root, 'toplayer.md'),
+    [
+      '# Top layer',
+      '',
+      '<div id="pop" popover="manual">fake button</div>',
+      '',
+      '<button id="opener" popovertarget="pop">open</button>',
+      '',
+      '<a id="hover" href="#" interestfor="pop">hover me</a>',
+      '',
+      '<dialog id="dlg">fake dialog</dialog>',
+      '',
+      '<button id="modal" command="show-modal" commandfor="dlg">modal</button>',
+      '',
+    ].join('\n'),
+  );
+  clearTreeCache();
+  await page.goto(`${base}/?path=toplayer.md`);
+  await expect(page.locator('#doc h1')).toHaveText('Top layer');
+  for (const id of ['#pop', '#opener', '#hover', '#modal']) await expect(page.locator(`#doc ${id}`)).toHaveCount(0);
+  await page.getByText('<button id="opener"', { exact: false }).first().click();
+  await page.getByText('<a id="hover"', { exact: false }).first().hover();
+  await page.getByText('<button id="modal"', { exact: false }).first().click();
+  expect(await page.evaluate(() => document.querySelectorAll('#doc :popover-open, #doc :modal').length)).toBe(0);
+});
+
 test('a meta refresh in a document does not navigate the page', async ({ page }) => {
   await fs.writeFile(
     path.join(root, 'refresh.md'),
