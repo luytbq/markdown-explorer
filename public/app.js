@@ -917,6 +917,33 @@ function markActiveFile(rel) {
   active.scrollIntoView({ block: 'nearest' });
 }
 
+function filePaths(node, out = new Set()) {
+  if (node.type === 'file') out.add(node.path);
+  else for (const child of node.children) filePaths(child, out);
+  return out;
+}
+
+function hasNewFile(before, after) {
+  const known = filePaths(before);
+  for (const rel of filePaths(after)) if (!known.has(rel)) return true;
+  return false;
+}
+
+const faviconEl = document.querySelector('link[rel="icon"]');
+const FAVICON = faviconEl.href;
+const FAVICON_UNREAD = FAVICON.replace(
+  '</svg>',
+  "<circle cx='12' cy='4' r='3.5' fill='%230969da' stroke='white' stroke-width='1'/></svg>",
+);
+
+/** A dot on the tab's icon while new files wait in a tab the reader is not looking at. */
+function setUnread(on) {
+  const flag = on ? 'on' : 'off';
+  if (document.documentElement.dataset.unread === flag) return;
+  document.documentElement.dataset.unread = flag;
+  faviconEl.href = on ? FAVICON_UNREAD : FAVICON;
+}
+
 async function loadTree() {
   const headers = state.etag ? { 'If-None-Match': state.etag } : {};
   let res;
@@ -931,6 +958,7 @@ async function loadTree() {
 
   state.etag = res.headers.get('etag');
   const tree = await res.json();
+  if (document.hidden && state.tree && hasNewFile(state.tree, tree)) setUnread(true);
   state.root = tree.root ?? tree.name;
   loadPositions(); // needs state.root for its key
   loadPins(); // same key discipline
@@ -3613,11 +3641,14 @@ addEventListener('pageshow', () => {
 
 addEventListener('focus', loadTree);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) loadTree();
+  if (document.hidden) return;
+  setUnread(false);
+  loadTree();
 });
-setInterval(() => {
-  if (!document.hidden) loadTree();
-}, TREE_POLL_MS);
+// The poll keeps running in a background tab, since that is when a new file has
+// to raise the favicon badge. The browser throttles it there, so the badge can
+// arrive up to a minute late; a 304 is all an unchanged tree costs.
+setInterval(loadTree, TREE_POLL_MS);
 
 // A refresh should come back to the same place, so snapshot on the way out.
 addEventListener('pagehide', capturePosition);

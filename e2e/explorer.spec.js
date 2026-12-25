@@ -308,3 +308,49 @@ test('explorer footer names a newer version when the server knows of one', async
   await expect(footer.locator('.update')).toHaveText(' · v99.0.0 available');
   await expect(footer).toHaveAttribute('title', 'Update with: npm i -g markdown-explorer');
 });
+
+/**
+ * Playwright's page never goes to the background on its own, so the test fakes
+ * document.hidden and stands in for the poll with the focus handler, which runs
+ * the same loadTree.
+ */
+const setHidden = (page, hidden) =>
+  page.evaluate((value) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+
+const favicon = (page) => page.evaluate(() => document.querySelector('link[rel="icon"]').href);
+
+test('a new file badges the favicon of a background tab until the tab is shown', async ({ page }) => {
+  await page.goto(base);
+  await expect(files(page)).toHaveText(['nested.md', 'guide.md', 'links.md', 'README.md']);
+  const plain = await favicon(page);
+
+  await setHidden(page, true);
+  await fs.writeFile(path.join(root, 'tài-liệu.md'), '# New\n');
+  clearTreeCache();
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
+
+  await expect(page.locator('html')).toHaveAttribute('data-unread', 'on');
+  expect(await favicon(page)).not.toBe(plain);
+  expect(await favicon(page)).toContain('circle');
+
+  await setHidden(page, false);
+  await expect(page.locator('html')).toHaveAttribute('data-unread', 'off');
+  expect(await favicon(page)).toBe(plain);
+});
+
+test('a file going away does not badge the favicon', async ({ page }) => {
+  await fs.writeFile(path.join(root, 'tài-liệu.md'), '# New\n');
+  await page.goto(base);
+  await expect(files(page)).toContainText(['tài-liệu.md']);
+
+  await setHidden(page, true);
+  await fs.rm(path.join(root, 'tài-liệu.md'));
+  clearTreeCache();
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
+
+  await expect(files(page)).not.toContainText(['tài-liệu.md']);
+  await expect(page.locator('html')).not.toHaveAttribute('data-unread', 'on');
+});
